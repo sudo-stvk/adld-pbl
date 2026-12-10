@@ -8,8 +8,13 @@ to a *tunnel* carrying a net name.  Pin geometry comes from Logisim itself
 import json, os, subprocess, html
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-JAR = r"C:\Users\SATVIK\Downloads\logisim-evolution\logisim-evolution\app\logisim-evolution-3.7.2-all.jar"
-CP = os.path.join(HERE, "classes") + ";" + JAR
+import config  # locates Logisim + Java (LOGISIM_JAR env var, logisim.local file, or auto-search)
+
+
+def _java_cmd(*args):
+    """java command line with the Logisim jar + compiled helper tools on the classpath"""
+    config.ensure_tools_compiled()
+    return [config.java_tool("java"), "-Djava.awt.headless=true", "-cp", config.classpath()] + list(args)
 CACHE_FILE = os.path.join(HERE, "probe_cache.json")
 
 LIBS = {"Wiring": "0", "Gates": "1", "Plexers": "2", "Arithmetic": "3", "Memory": "4", "IO": "5"}
@@ -41,7 +46,7 @@ atexit.register(_close_probe)
 def _probe_proc():
     global _proc
     if _proc is None:
-        _proc = subprocess.Popen(["java", "-Djava.awt.headless=true", "-cp", CP, "Probe"], stdin=subprocess.PIPE,
+        _proc = subprocess.Popen(_java_cmd("Probe"), stdin=subprocess.PIPE,
                                  stdout=subprocess.PIPE, text=True, cwd=HERE, bufsize=1)
     return _proc
 
@@ -398,7 +403,7 @@ class Project:
         idx = self.circuits.index(circ)
         path = os.path.join(tmpdir, f"_sub_{circ.name}.circ")
         open(path, "w", encoding="utf-8").write(self.xml(upto=self.circuits[:idx + 1]))
-        out = subprocess.run(["java", "-Djava.awt.headless=true", "-cp", CP, "SubProbe", path, circ.name],
+        out = subprocess.run(_java_cmd("SubProbe", path, circ.name),
                              capture_output=True, text=True, cwd=HERE)
         line = [l for l in out.stdout.splitlines() if l.startswith("{")]
         if not line:

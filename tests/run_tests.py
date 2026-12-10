@@ -16,7 +16,7 @@ import assembler, cpu_emulator
 from build_circuit import build
 from circ import lint
 
-JAR = r"C:\Users\SATVIK\Downloads\logisim-evolution\logisim-evolution\app\logisim-evolution-3.7.2-all.jar"
+import config  # tools/config.py: finds the Logisim jar (LOGISIM_JAR / logisim.local / auto-search)
 BUILD = os.path.join(ROOT, "build", "tests")
 os.makedirs(BUILD, exist_ok=True)
 
@@ -37,7 +37,7 @@ MAXCYC = 4000
 
 
 def run_logisim(circ, fmt):
-    r = subprocess.run(["java", "-jar", JAR, "-t", fmt, circ], capture_output=True, text=True, timeout=600)
+    r = subprocess.run([config.java_tool("java"), "-jar", config.find_jar(), "-t", fmt, circ], capture_output=True, text=True, timeout=600)
     return r.stdout
 
 

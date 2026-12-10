@@ -2,7 +2,7 @@ import sys, os, time, subprocess
 sys.path.insert(0,'.'); sys.path.insert(0,'..')
 import build_circuit as B
 from circ import Circuit, Project
-J=r"C:\Users\SATVIK\Downloads\logisim-evolution\logisim-evolution\app\logisim-evolution-3.7.2-all.jar"
+import os as _o; sys.path.insert(0, _o.path.join(_o.path.dirname(_o.path.abspath(__file__)), "..")); import config; J = config.find_jar()
 full = B.build([0xF000])
 N=20000
 T0=float(os.environ.get("T0","2"))

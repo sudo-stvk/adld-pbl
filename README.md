@@ -73,6 +73,21 @@ With **MEM_FLIP2 = 1** (protection on), the first read gives a double error: **E
 
 **F. Numbers.** Show `tests/results.md` (Logisim and emulator agree in every scenario) and `docs/reliability.md` (theory 3R²−2R³ vs simulated trials, program survival rates, SECDED table, 37.5 % storage overhead).
 
+## Setup for teammates (only needed to rebuild or run the tests)
+
+You only need Logisim Evolution to *open* the `.circ` files. To rebuild or run the tests you also need:
+
+* **Python 3.10+** (`pip install matplotlib` only for the reliability chart)
+* **A JDK 16 or newer** (`java` and `javac` on PATH, or set `JAVA_HOME`)
+* **The Logisim Evolution 3.7.2 jar** (`logisim-evolution-3.7.2-all.jar`). The scripts find it in this order:
+  1. the environment variable `LOGISIM_JAR`
+     * cmd: `set LOGISIM_JAR=C:\path\to\logisim-evolution-3.7.2-all.jar`
+     * PowerShell: `$env:LOGISIM_JAR="C:\path\to\logisim-evolution-3.7.2-all.jar"`
+  2. a file named `logisim.local` in the project root, containing the jar path on one line. It is git-ignored, so each person keeps their own.
+  3. an automatic search of `lib/`, `~/Downloads`, `~/Desktop`, your home folder and Program Files
+
+Check your setup with `python tools/config.py`. It prints the jar and Java it found, and compiles the helper tools in `tools/*.java`.
+
 ## Rebuilding / verifying
 
 ```

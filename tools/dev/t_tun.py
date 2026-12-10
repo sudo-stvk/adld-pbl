@@ -1,6 +1,6 @@
 import sys, time, subprocess; sys.path.insert(0,'.')
 from circ import *
-J=r"C:\Users\SATVIK\Downloads\logisim-evolution\logisim-evolution\app\logisim-evolution-3.7.2-all.jar"
+import os as _o; sys.path.insert(0, _o.path.join(_o.path.dirname(_o.path.abspath(__file__)), "..")); import config; J = config.find_jar()
 def mk(mode):
     p=Project(); m=p.add(Circuit("main"),main=True); m.at(60,60)
     m.put("Wiring","Clock"); m.connect(m.comps[-1],0,"clk")
