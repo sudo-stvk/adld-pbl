@@ -1,7 +1,7 @@
                 ; =====================================================================================
-                ; SiliconShield-X  PONG   (player = left white paddle, computer = right cyan paddle)
-                ;   click the Keyboard component, then  w = up   s = down
-                ;   SCORE display: high byte = player points, low byte = computer points
+                ; SiliconShield-X  PONG   (WHITE = left player paddle, BLUE/CYAN = right CPU paddle)
+                ;   Select Poke (hand) tool, click the Keyboard box, then w/W = up, s/S = down
+                ;   SCOREBOARD: WHITE (left 2 digits) vs BLUE (right 2 digits), decimal BCD 00..99
                 ; Pure assembly firmware: uses only memory-mapped I/O (pixel FF00, key FF01, score FF02).
                 ; =====================================================================================
                 .equ IO,     0xFF00
@@ -13,16 +13,15 @@
                 .equ BY, 1
                 .equ DX, 2
                 .equ DY, 3
-                .equ PY, 4          ; player paddle top
-                .equ AY, 5          ; computer paddle top
-                .equ PTS, 6         ; player points
-                .equ AIP, 7         ; computer points
+                .equ PY, 4          ; player paddle top (0..26)
+                .equ AY, 5          ; computer paddle top (0..26)
+                .equ PTS, 6         ; player points (2-digit BCD 0x00..0x99)
+                .equ AIP, 7         ; computer points (2-digit BCD 0x00..0x99)
                 .equ FRAME, 8
-                ; colours, already shifted into bits 15..10 (RRGGBB)
-                .equ WHITE,  0xFC00
-                .equ YELLOW, 0xF000
-                .equ CYAN,   0x3C00
-                .equ DELAY,  0      ; extra delay loops per frame (0 = as fast as Logisim allows)
+                ; colours, already shifted into bits 15..10 (RRGGBB); low byte is 0 so LUI loads them in 1 cycle
+                .equ WHITE_HI,  0xFC
+                .equ YELLOW_HI, 0xF0
+                .equ CYAN_HI,   0x3C
                 
 0000: 2cff 3c00 start:  LI   r6, IO
 0002: 2200 3250         LI   r1, 'P'
@@ -46,188 +45,243 @@
 001c: 5205              SW   r1, AY(r0)
 001d: 1201              ADDI r1, r0, 1
 001e: 5203              SW   r1, DY(r0)
-001f: 1201              ADDI r1, r0, 1          ; left paddle
-0020: 4404              LW   r2, PY(r0)
-0021: 26fc 3600         LI   r3, WHITE
-0023: 7ea8              CALL paddle
-0024: 121e              ADDI r1, r0, 30         ; right paddle
-0025: 4405              LW   r2, AY(r0)
-0026: 263c 3600         LI   r3, CYAN
-0028: 7ea3              CALL paddle
-0029: 163f              ADDI r3, r0, -1         ; first serve towards the player
-002a: 5602              SW   r3, DX(r0)
-002b: 708f              J    serve
+001f: 163f              ADDI r3, r0, -1         ; first serve towards the player
+0020: 5602              SW   r3, DX(r0)
+0021: 7072              J    serve
                 
                 ; ------------------------------------------------------------------ main loop ----------
-002c: 4381      loop:   LW   r1, KEY(r6)        ; 0 when no key waiting
-002d: 2400 3477         LI   r2, 'w'
-002f: 0051              CMP  r1, r2
-0030: 6205              BEQ  up
-0031: 2400 3473         LI   r2, 's'
-0033: 0051              CMP  r1, r2
-0034: 620f              BEQ  down
-0035: 701a              J    ai
-0036: 4404      up:     LW   r2, PY(r0)
-0037: 0081              CMP  r2, r0
-0038: 6217              BEQ  ai                 ; already at the top
-0039: 1201              ADDI r1, r0, 1
-003a: 1485              ADDI r2, r2, 5
-003b: 0600              CLR  r3
-003c: 7e8a              CALL plot               ; erase bottom pixel
-003d: 4404              LW   r2, PY(r0)
-003e: 14bf              DEC  r2
-003f: 5404              SW   r2, PY(r0)
-0040: 26fc 3600         LI   r3, WHITE
-0042: 7e84              CALL plot               ; draw new top pixel
-0043: 700c              J    ai
-0044: 4404      down:   LW   r2, PY(r0)
-0045: 10a6              CMPI r2, 26
-0046: 6209              BEQ  ai                 ; already at the bottom
-0047: 1201              ADDI r1, r0, 1
-0048: 0600              CLR  r3
-0049: 7e7d              CALL plot               ; erase top pixel
-004a: 1481              INC  r2
-004b: 5404              SW   r2, PY(r0)
-004c: 1485              ADDI r2, r2, 5
-004d: 26fc 3600         LI   r3, WHITE
-004f: 7e77              CALL plot               ; draw new bottom pixel
+                ; Input is polled TWICE per ball step (before & after ball update) and drains the entire
+                ; Keyboard FIFO each time (zero key-repeat queue lag!) moving the white paddle 2 px per
+                ; input. Ball skips columns x=1 / x=30 on a miss, keeping ball & paddles pixel-disjoint.
+0022: 7e8a      loop:   CALL poll_in
+                
+                        ; ---- ball update (disjoint from paddle columns x=1 and x=30)
+0023: 4200              LW   r1, BX(r0)
+0024: 4401              LW   r2, BY(r0)
+0025: 9885              SLLI r4, r2, 5          ; erase ball (inline plot, colour 0)
+0026: 090b              OR   r4, r4, r1
+0027: 5980              SW   r4, 0(r6)
+0028: 4603              LW   r3, DY(r0)
+0029: 0498              ADD  r2, r2, r3         ; ny
+002a: 0081              CMP  r2, r0
+002b: 6603              BLT  vflip
+002c: 10a1              CMPI r2, 31
+002d: 6a01              BGT  vflip
+002e: 7004              J    vok
+002f: 0619      vflip:  NEG  r3, r3             ; bounce off top / bottom wall
+0030: 5603              SW   r3, DY(r0)
+0031: 4401              LW   r2, BY(r0)
+0032: 0498              ADD  r2, r2, r3
+0033: 4602      vok:    LW   r3, DX(r0)
+0034: 0258              ADD  r1, r1, r3         ; nx
+0035: 107f              CMPI r1, 1              ; reached the player's paddle column?
+0036: 640d              BNE  chk_ai
+0037: 4804              LW   r4, PY(r0)
+0038: 00a1              CMP  r2, r4
+0039: 6608              BLT  pl_miss
+003a: 1905              ADDI r4, r4, 5
+003b: 00a1              CMP  r2, r4
+003c: 6a05              BGT  pl_miss
+003d: 1601              ADDI r3, r0, 1          ; hit -> bounce right
+003e: 5602              SW   r3, DX(r0)
+003f: 4200              LW   r1, BX(r0)
+0040: 1241              INC  r1
+0041: 7015              J    store
+0042: 127f      pl_miss: DEC r1                 ; missed -> enter goal gutter x=0 (never land on x=1)
+0043: 7013              J    store
+0044: 1062      chk_ai: CMPI r1, 30             ; reached the computer's paddle column?
+0045: 640d              BNE  chk_out
+0046: 4805              LW   r4, AY(r0)
+0047: 00a1              CMP  r2, r4
+0048: 6608              BLT  ai_miss
+0049: 1905              ADDI r4, r4, 5
+004a: 00a1              CMP  r2, r4
+004b: 6a05              BGT  ai_miss
+004c: 163f              ADDI r3, r0, -1         ; hit -> bounce left
+004d: 5602              SW   r3, DX(r0)
+004e: 4200              LW   r1, BX(r0)
+004f: 127f              DEC  r1
+0050: 7006              J    store
+0051: 1241      ai_miss: INC r1                 ; missed -> enter goal gutter x=31 (never land on x=30)
+0052: 7004              J    store
+0053: 0041      chk_out: CMP r1, r0
+0054: 6634              BLT  ai_pt              ; left edge passed: blue CPU scores
+0055: 1061              CMPI r1, 31
+0056: 6a38              BGT  pl_pt              ; right edge passed: white player scores
+0057: 5200      store:  SW   r1, BX(r0)
+0058: 5401              SW   r2, BY(r0)
+0059: 9885              SLLI r4, r2, 5          ; draw ball (inline plot, 1-cycle LUI colour)
+005a: 090b              OR   r4, r4, r1
+005b: 26f0              LUI  r3, YELLOW_HI
+005c: 091b              OR   r4, r4, r3
+005d: 5980              SW   r4, 0(r6)
+                
+005e: 7e4e              CALL poll_in            ; second input poll per ball step -> 2x faster response
                 
                 ; ---- computer paddle follows the ball on 3 frames out of 4 (so it can be beaten)
-0050: 4208      ai:     LW   r1, FRAME(r0)
-0051: 1241              INC  r1
-0052: 5208              SW   r1, FRAME(r0)
-0053: c243              ANDI r1, r1, 3
-0054: 621f              BEQ  ball
-0055: 4405              LW   r2, AY(r0)
-0056: 4201              LW   r1, BY(r0)
-0057: 127e              ADDI r1, r1, -2
-0058: 0051              CMP  r1, r2
-0059: 6602              BLT  aiup
-005a: 6a0e              BGT  aidown
-005b: 7018              J    ball
-005c: 0081      aiup:   CMP  r2, r0
-005d: 6216              BEQ  ball
-005e: 121e              ADDI r1, r0, 30
-005f: 1485              ADDI r2, r2, 5
-0060: 0600              CLR  r3
-0061: 7e65              CALL plot
-0062: 4405              LW   r2, AY(r0)
-0063: 14bf              DEC  r2
-0064: 5405              SW   r2, AY(r0)
-0065: 263c 3600         LI   r3, CYAN
-0067: 7e5f              CALL plot
-0068: 700b              J    ball
-0069: 10a6      aidown: CMPI r2, 26
-006a: 6209              BEQ  ball
-006b: 121e              ADDI r1, r0, 30
-006c: 0600              CLR  r3
-006d: 7e59              CALL plot
-006e: 1481              INC  r2
-006f: 5405              SW   r2, AY(r0)
-0070: 1485              ADDI r2, r2, 5
-0071: 263c 3600         LI   r3, CYAN
-0073: 7e53              CALL plot
-                
-                ; ---- ball
-0074: 4200      ball:   LW   r1, BX(r0)
-0075: 4401              LW   r2, BY(r0)
-0076: 9885              SLLI r4, r2, 5          ; erase ball (inline plot, colour 0)
-0077: 090b              OR   r4, r4, r1
+005f: 4208      ai:     LW   r1, FRAME(r0)
+0060: 1241              INC  r1
+0061: 5208              SW   r1, FRAME(r0)
+0062: c243              ANDI r1, r1, 3
+0063: 6224              BEQ  frame_end
+0064: 4405              LW   r2, AY(r0)
+0065: 4201              LW   r1, BY(r0)
+0066: 127e              ADDI r1, r1, -2
+0067: 0051              CMP  r1, r2
+0068: 6602              BLT  aiup
+0069: 6a10              BGT  aidown
+006a: 701d              J    frame_end
+006b: 0081      aiup:   CMP  r2, r0
+006c: 621b              BEQ  frame_end
+006d: 121e              ADDI r1, r0, 30
+006e: 1485              ADDI r2, r2, 5
+006f: 9885              SLLI r4, r2, 5          ; erase bottom pixel inline
+0070: 090b              OR   r4, r4, r1
+0071: 5980              SW   r4, 0(r6)
+0072: 14ba              ADDI r2, r2, -6         ; new top = old_ay - 1
+0073: 5405              SW   r2, AY(r0)
+0074: 9885              SLLI r4, r2, 5          ; draw new top pixel inline
+0075: 090b              OR   r4, r4, r1
+0076: 263c              LUI  r3, CYAN_HI
+0077: 091b              OR   r4, r4, r3
 0078: 5980              SW   r4, 0(r6)
-0079: 4603              LW   r3, DY(r0)
-007a: 0498              ADD  r2, r2, r3         ; ny
-007b: 0081              CMP  r2, r0
-007c: 6603              BLT  vflip
-007d: 10a1              CMPI r2, 31
-007e: 6a01              BGT  vflip
-007f: 7004              J    vok
-0080: 0619      vflip:  NEG  r3, r3             ; bounce off top / bottom wall
-0081: 5603              SW   r3, DY(r0)
-0082: 4401              LW   r2, BY(r0)
-0083: 0498              ADD  r2, r2, r3
-0084: 4602      vok:    LW   r3, DX(r0)
-0085: 0258              ADD  r1, r1, r3         ; nx
-0086: 107f              CMPI r1, 1              ; reached the player's paddle column?
-0087: 640b              BNE  chk_ai
-0088: 4804              LW   r4, PY(r0)
-0089: 00a1              CMP  r2, r4
-008a: 6608              BLT  chk_ai
-008b: 1905              ADDI r4, r4, 5
-008c: 00a1              CMP  r2, r4
-008d: 6a05              BGT  chk_ai
-008e: 1601              ADDI r3, r0, 1          ; hit -> bounce right
-008f: 5602              SW   r3, DX(r0)
-0090: 4200              LW   r1, BX(r0)
-0091: 1241              INC  r1
-0092: 7011              J    store
-0093: 1062      chk_ai: CMPI r1, 30             ; reached the computer's paddle column?
-0094: 640b              BNE  chk_out
-0095: 4805              LW   r4, AY(r0)
-0096: 00a1              CMP  r2, r4
-0097: 6608              BLT  chk_out
-0098: 1905              ADDI r4, r4, 5
-0099: 00a1              CMP  r2, r4
-009a: 6a05              BGT  chk_out
-009b: 163f              ADDI r3, r0, -1         ; hit -> bounce left
-009c: 5602              SW   r3, DX(r0)
-009d: 4200              LW   r1, BX(r0)
-009e: 127f              DEC  r1
-009f: 7004              J    store
-00a0: 0041      chk_out: CMP r1, r0
-00a1: 660e              BLT  ai_pt              ; left edge passed: computer scores
-00a2: 1061              CMPI r1, 31
-00a3: 6a12              BGT  pl_pt              ; right edge passed: player scores
-00a4: 5200      store:  SW   r1, BX(r0)
-00a5: 5401              SW   r2, BY(r0)
-00a6: 9885              SLLI r4, r2, 5          ; draw ball (inline plot)
-00a7: 090b              OR   r4, r4, r1
-00a8: 26f0              LUI  r3, YELLOW >> 8
-00a9: 091b              OR   r4, r4, r3
-00aa: 5980              SW   r4, 0(r6)
-00ab: 2200 3201         LI   r1, DELAY + 1
-00ad: 127f      dl:     DEC  r1
-00ae: 65fe              BNE  dl
-00af: 717c              J    loop
+0079: 700e              J    frame_end
+007a: 10a6      aidown: CMPI r2, 26
+007b: 620c              BEQ  frame_end
+007c: 121e              ADDI r1, r0, 30
+007d: 9885              SLLI r4, r2, 5          ; erase top pixel inline
+007e: 090b              OR   r4, r4, r1
+007f: 5980              SW   r4, 0(r6)
+0080: 1481              INC  r2
+0081: 5405              SW   r2, AY(r0)
+0082: 1485              ADDI r2, r2, 5          ; new bottom = new_ay + 5
+0083: 9885              SLLI r4, r2, 5          ; draw new bottom pixel inline
+0084: 090b              OR   r4, r4, r1
+0085: 263c              LUI  r3, CYAN_HI
+0086: 091b              OR   r4, r4, r3
+0087: 5980              SW   r4, 0(r6)
+                frame_end:
+0088: 7199              J    loop
                 
-00b0: 4207      ai_pt:  LW   r1, AIP(r0)
-00b1: 1241              INC  r1
-00b2: 5207              SW   r1, AIP(r0)
-00b3: 1601              ADDI r3, r0, 1
-00b4: 5602              SW   r3, DX(r0)
-00b5: 7005              J    serve
-00b6: 4206      pl_pt:  LW   r1, PTS(r0)
-00b7: 1241              INC  r1
-00b8: 5206              SW   r1, PTS(r0)
-00b9: 163f              ADDI r3, r0, -1
-00ba: 5602              SW   r3, DX(r0)
-00bb: 4206      serve:  LW   r1, PTS(r0)        ; score display = player:computer
-00bc: 9248              SLLI r1, r1, 8
-00bd: 4407              LW   r2, AIP(r0)
-00be: 0253              OR   r1, r1, r2
-00bf: 5382              SW   r1, SCORE(r6)
-00c0: 1210              ADDI r1, r0, 16         ; new ball in the middle
-00c1: 5200              SW   r1, BX(r0)
-00c2: 4408              LW   r2, FRAME(r0)
-00c3: c48f              ANDI r2, r2, 15
-00c4: 1488              ADDI r2, r2, 8
-00c5: 5401              SW   r2, BY(r0)
-00c6: 7165              J    loop
+                ; ------------------------------------------------------------------ scoring & serve ----
+0089: 4207      ai_pt:  LW   r1, AIP(r0)
+008a: 7e56              CALL inc_bcd
+008b: 5207              SW   r1, AIP(r0)
+008c: 1601              ADDI r3, r0, 1
+008d: 5602              SW   r3, DX(r0)
+008e: 7005              J    serve
+008f: 4206      pl_pt:  LW   r1, PTS(r0)
+0090: 7e50              CALL inc_bcd
+0091: 5206              SW   r1, PTS(r0)
+0092: 163f              ADDI r3, r0, -1
+0093: 5602              SW   r3, DX(r0)
+0094: 4206      serve:  LW   r1, PTS(r0)        ; scoreboard = WHITE(hi byte BCD) : BLUE(lo byte BCD)
+0095: 9248              SLLI r1, r1, 8
+0096: 4407              LW   r2, AIP(r0)
+0097: 0253              OR   r1, r1, r2
+0098: 5382              SW   r1, SCORE(r6)
+0099: 1201              ADDI r1, r0, 1          ; redraw left paddle (full 6 pixels)
+009a: 4404              LW   r2, PY(r0)
+009b: 26fc              LUI  r3, WHITE_HI
+009c: 7e4e              CALL paddle
+009d: 121e              ADDI r1, r0, 30         ; redraw right paddle (full 6 pixels)
+009e: 4405              LW   r2, AY(r0)
+009f: 263c              LUI  r3, CYAN_HI
+00a0: 7e4a              CALL paddle
+00a1: 1210              ADDI r1, r0, 16         ; new ball in the middle
+00a2: 5200              SW   r1, BX(r0)
+00a3: 4408              LW   r2, FRAME(r0)
+00a4: c48f              ANDI r2, r2, 15
+00a5: 1488              ADDI r2, r2, 8
+00a6: 5401              SW   r2, BY(r0)
+00a7: 9885              SLLI r4, r2, 5          ; plot reset ball immediately
+00a8: 090b              OR   r4, r4, r1
+00a9: 26f0              LUI  r3, YELLOW_HI
+00aa: 091b              OR   r4, r4, r3
+00ab: 5980              SW   r4, 0(r6)
+00ac: 71db              J    frame_end
                 
                 ; ------------------------------------------------------------------ subroutines --------
-                ; plot: pixel (r1, r2) in colour r3 (pre-shifted).  Uses r4 only.
-00c7: 9885      plot:   SLLI r4, r2, 5
-00c8: 090b              OR   r4, r4, r1
-00c9: 091b              OR   r4, r4, r3
-00ca: 5980              SW   r4, 0(r6)
-00cb: 81c0              RET
+                ; poll_in: drain Keyboard FIFO completely (eliminating key-repeat lag), then move white
+                ; paddle 2 pixels up ('w'/'W' -> 23) or down ('s'/'S' -> 19).  Clobbers r1..r5.
+                poll_in:
+00ad: 0400              CLR  r2                 ; r2 = most recent waiting key
+00ae: 4381      pi_drn: LW   r1, KEY(r6)
+00af: 0041              CMP  r1, r0
+00b0: 6202              BEQ  pi_chk
+00b1: 0440              MOV  r2, r1             ; keep latest key, flush stale repeats
+00b2: 71fb              J    pi_drn
+00b3: 0081      pi_chk: CMP  r2, r0
+00b4: 6205              BEQ  pi_ret             ; no key waiting
+00b5: c49f              ANDI r2, r2, 31         ; 'w'/'W' -> 23, 's'/'S' -> 19
+00b6: 10a9              CMPI r2, 23
+00b7: 6203              BEQ  pi_up
+00b8: 10ad              CMPI r2, 19
+00b9: 6214              BEQ  pi_dn
+00ba: 81c0      pi_ret: RET
+                
+                ; Move white paddle UP by up to 2 pixels (clamped at 0)
+00bb: 1a02      pi_up:  ADDI r5, r0, 2
+00bc: 4404              LW   r2, PY(r0)
+00bd: 1201              ADDI r1, r0, 1
+00be: 26fc              LUI  r3, WHITE_HI
+00bf: 0081      pi_ul:  CMP  r2, r0
+00c0: 620b              BEQ  pi_ud
+00c1: 1885              ADDI r4, r2, 5          ; erase bottom pixel (1, py+5)
+00c2: 9905              SLLI r4, r4, 5
+00c3: 090b              OR   r4, r4, r1
+00c4: 5980              SW   r4, 0(r6)
+00c5: 14bf              DEC  r2                 ; new top = py - 1
+00c6: 9885              SLLI r4, r2, 5          ; draw new top pixel (1, py-1)
+00c7: 090b              OR   r4, r4, r1
+00c8: 091b              OR   r4, r4, r3
+00c9: 5980              SW   r4, 0(r6)
+00ca: 1b7f              DEC  r5
+00cb: 65f3              BNE  pi_ul
+00cc: 5404      pi_ud:  SW   r2, PY(r0)
+00cd: 81c0              RET
+                
+                ; Move white paddle DOWN by up to 2 pixels (clamped at 26)
+00ce: 1a02      pi_dn:  ADDI r5, r0, 2
+00cf: 4404              LW   r2, PY(r0)
+00d0: 1201              ADDI r1, r0, 1
+00d1: 26fc              LUI  r3, WHITE_HI
+00d2: 10a6      pi_dl:  CMPI r2, 26
+00d3: 620b              BEQ  pi_dd
+00d4: 9885              SLLI r4, r2, 5          ; erase top pixel (1, py)
+00d5: 090b              OR   r4, r4, r1
+00d6: 5980              SW   r4, 0(r6)
+00d7: 1481              INC  r2
+00d8: 1885              ADDI r4, r2, 5          ; draw new bottom pixel (1, py+5)
+00d9: 9905              SLLI r4, r4, 5
+00da: 090b              OR   r4, r4, r1
+00db: 091b              OR   r4, r4, r3
+00dc: 5980              SW   r4, 0(r6)
+00dd: 1b7f              DEC  r5
+00de: 65f3              BNE  pi_dl
+00df: 5404      pi_dd:  SW   r2, PY(r0)
+00e0: 81c0              RET
+                
+                ; inc_bcd: increment 2-digit decimal BCD in r1 (00..99, wraps 99 -> 00). Uses r2.
+                inc_bcd:
+00e1: 1241              INC  r1
+00e2: c44f              ANDI r2, r1, 15
+00e3: 10b6              CMPI r2, 10
+00e4: 6405              BNE  bcd_ok
+00e5: 1246              ADDI r1, r1, 6
+00e6: a444              SRLI r2, r1, 4
+00e7: 10b6              CMPI r2, 10
+00e8: 6401              BNE  bcd_ok
+00e9: 0200              CLR  r1
+00ea: 81c0      bcd_ok: RET
                 
                 ; paddle: vertical bar of 6 pixels at x=r1 starting at y=r2, colour r3.  Uses r2, r4, r5.
-00cc: 1a06      paddle: ADDI r5, r0, 6
-00cd: 9885      pd_l:   SLLI r4, r2, 5
-00ce: 090b              OR   r4, r4, r1
-00cf: 091b              OR   r4, r4, r3
-00d0: 5980              SW   r4, 0(r6)
-00d1: 1481              INC  r2
-00d2: 1b7f              DEC  r5
-00d3: 65f9              BNE  pd_l
-00d4: 81c0              RET
+00eb: 1a06      paddle: ADDI r5, r0, 6
+00ec: 9885      pd_l:   SLLI r4, r2, 5
+00ed: 090b              OR   r4, r4, r1
+00ee: 091b              OR   r4, r4, r3
+00ef: 5980              SW   r4, 0(r6)
+00f0: 1481              INC  r2
+00f1: 1b7f              DEC  r5
+00f2: 65f9              BNE  pd_l
+00f3: 81c0              RET

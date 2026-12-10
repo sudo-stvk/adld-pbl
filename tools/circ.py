@@ -14,7 +14,8 @@ import config  # locates Logisim + Java (LOGISIM_JAR env var, logisim.local file
 def _java_cmd(*args):
     """java command line with the Logisim jar + compiled helper tools on the classpath"""
     config.ensure_tools_compiled()
-    return [config.java_tool("java"), "-Djava.awt.headless=true", "-cp", config.classpath()] + list(args)
+    req = config.jar_min_java(config.find_jar())
+    return [config.java_tool("java", min_version=req), "-Djava.awt.headless=true", "-cp", config.classpath()] + list(args)
 CACHE_FILE = os.path.join(HERE, "probe_cache.json")
 
 LIBS = {"Wiring": "0", "Gates": "1", "Plexers": "2", "Arithmetic": "3", "Memory": "4", "IO": "5"}
@@ -47,7 +48,8 @@ def _probe_proc():
     global _proc
     if _proc is None:
         _proc = subprocess.Popen(_java_cmd("Probe"), stdin=subprocess.PIPE,
-                                 stdout=subprocess.PIPE, text=True, cwd=HERE, bufsize=1)
+                                 stdout=subprocess.PIPE, text=True, encoding="utf-8", errors="replace",
+                                 cwd=HERE, bufsize=1)
     return _proc
 
 
@@ -150,10 +152,13 @@ class Circuit:
 
     # ---- auto layout: columns ----------------------------------------------------------------
     def at(self, x, y):
-        self.cx, self.cy, self.y0, self.colw = x, y, y, 0
+        self.cx = (x + 9) // 10 * 10
+        self.cy = (y + 9) // 10 * 10
+        self.y0 = self.cy
+        self.colw = 0
 
     def col(self, gap=360):
-        self.cx += self.colw + gap
+        self.cx = (self.cx + self.colw + gap + 9) // 10 * 10
         self.cy = self.y0
         self.colw = 0
 
@@ -189,7 +194,7 @@ class Circuit:
         return c
 
     def text(self, x, y, s, size=16, bold=True):
-        self.texts.append((x, y, s, size, bold))
+        self.texts.append(((x + 9) // 10 * 10, (y + 9) // 10 * 10, s, size, bold))
 
     def wire(self, a, b):
         if a != b:
@@ -370,6 +375,16 @@ class Circuit:
         return self._geom
 
 
+def _sub_key(circ):
+    """Deterministic signature of a subcircuit's external Pin declarations."""
+    pins = []
+    for comp in circ.comps:
+        if comp.name == "Pin":
+            direction = "out" if comp.attrs.get("output") == "true" else "in"
+            pins.append(f"{direction}:{comp.attrs.get('label', '')}:{comp.attrs.get('width', '1')}")
+    return "SUB|" + circ.name + "|" + ";".join(pins)
+
+
 class Project:
     def __init__(self):
         self.circuits = []
@@ -395,16 +410,49 @@ class Project:
         head.append('  <lib desc="#Base" name="6"/>')
         head.append(f'  <main name="{html.escape(main)}"/>')
         head.append('  <options>\n    <a name="gateUndefined" val="ignore"/>\n    <a name="simlimit" val="1000"/>\n    <a name="simrand" val="0"/>\n  </options>')
+        head.append(
+            '  <mappings>\n'
+            '    <tool lib="6" map="Button2" name="Poke Tool"/>\n'
+            '    <tool lib="6" map="Button3" name="Menu Tool"/>\n'
+            '    <tool lib="6" map="Ctrl Button1" name="Menu Tool"/>\n'
+            '  </mappings>\n'
+            '  <toolbar>\n'
+            '    <tool lib="6" name="Poke Tool"/>\n'
+            '    <tool lib="6" name="Edit Tool"/>\n'
+            '    <tool lib="6" name="Wiring Tool"/>\n'
+            '    <tool lib="6" name="Text Tool"/>\n'
+            '    <sep/>\n'
+            '    <tool lib="0" name="Pin"/>\n'
+            '    <tool lib="0" name="Pin">\n'
+            '      <a name="facing" val="west"/>\n'
+            '      <a name="output" val="true"/>\n'
+            '    </tool>\n'
+            '    <sep/>\n'
+            '    <tool lib="1" name="NOT Gate"/>\n'
+            '    <tool lib="1" name="AND Gate"/>\n'
+            '    <tool lib="1" name="OR Gate"/>\n'
+            '    <tool lib="1" name="XOR Gate"/>\n'
+            '    <tool lib="1" name="NAND Gate"/>\n'
+            '    <tool lib="1" name="NOR Gate"/>\n'
+            '    <sep/>\n'
+            '    <tool lib="4" name="D Flip-Flop"/>\n'
+            '    <tool lib="4" name="Register"/>\n'
+            '  </toolbar>'
+        )
         body = [c.xml() for c in circs]
         return "\n".join(head + body + ["</project>", ""])
 
     def probe_sub(self, circ, tmpdir):
-        """Load a project containing circ (and its deps) and ask Logisim for its instance pins."""
+        """Return subcircuit instance pin geometry from probe_cache.json, or probe via Logisim."""
+        key = _sub_key(circ)
+        if key in _cache:
+            circ._geom = _cache[key]
+            return
         idx = self.circuits.index(circ)
         path = os.path.join(tmpdir, f"_sub_{circ.name}.circ")
         open(path, "w", encoding="utf-8").write(self.xml(upto=self.circuits[:idx + 1]))
         out = subprocess.run(_java_cmd("SubProbe", path, circ.name),
-                             capture_output=True, text=True, cwd=HERE)
+                             capture_output=True, text=True, encoding="utf-8", errors="replace", cwd=HERE)
         line = [l for l in out.stdout.splitlines() if l.startswith("{")]
         if not line:
             raise RuntimeError(out.stdout + out.stderr)
@@ -416,6 +464,8 @@ class Project:
             d = {"W": abs(dx - bx), "E": abs(dx - (bx + bw)), "N": abs(dy - by), "S": abs(dy - (by + bh))}
             sides.append(min(d, key=d.get))
         g["sides"] = sides
+        _cache[key] = g
+        json.dump(_cache, open(CACHE_FILE, "w", encoding="utf-8"))
         circ._geom = g
 
     def write(self, path):

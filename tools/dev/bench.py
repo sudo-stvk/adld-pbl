@@ -2,7 +2,7 @@ import sys, os, time, subprocess
 sys.path.insert(0,'.'); sys.path.insert(0,'..')
 import build_circuit as B
 from circ import Circuit, Project
-import os as _o; sys.path.insert(0, _o.path.join(_o.path.dirname(_o.path.abspath(__file__)), "..")); import config; J = config.find_jar()
+import os as _o; sys.path.insert(0, _o.path.join(_o.path.dirname(_o.path.abspath(__file__)), "..")); import config; LOGISIM_CMD = config.find_logisim_cmd()
 full = B.build([0xF000])
 N=20000
 T0=float(os.environ.get("T0","2"))
@@ -33,5 +33,5 @@ for nm in names:
             m.connect(u,i,f"out{i}")
             m.probe(f"out{i}", f"P{i}")
     path = f"../build/bench_{nm}.circ"; P.write(path)
-    s=time.time(); subprocess.run(["java","-jar",J,"-t","halt",path],capture_output=True); e=time.time()-s
+    s=time.time(); subprocess.run(LOGISIM_CMD + ["-t","halt",path],capture_output=True,text=True,encoding="utf-8",errors="replace"); e=time.time()-s
     print(f"{nm:10s} {e:5.1f}s for {N} cycles  (~{N/max(e-T0,0.1):.0f} Hz)", flush=True)

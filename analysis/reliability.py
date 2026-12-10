@@ -108,7 +108,7 @@ p("## 2. Whole-program success under random ALU upsets")
 p()
 words, _ = assembler.assemble_file(os.path.join(ROOT, "programs", "selftest.asm"))
 TRIALS = 200
-p(f"`selftest.asm` (about 1300 cycles) was run {TRIALS} times per point. In every cycle, each ALU independently "
+p(f"`selftest.asm` (about 1360 cycles) was run {TRIALS} times per point. In every cycle, each ALU independently "
   "gets a random single-bit upset with probability p. A trial succeeds when the program prints PASS. "
   "Any wrong result, hang or crash counts as a failure.")
 p()
@@ -131,7 +131,7 @@ for pr in (0.0005, 0.001, 0.005, 0.01, 0.02, 0.05):
         res[prot] = okc / TRIALS
     p(f"| {pr} | {res[False]:.1%} | {res[True]:.1%} | {masked / TRIALS:.1f} |")
 p()
-p("Without protection, one upset in roughly 1300 cycles is usually enough to break the run. With TMR the "
+p("Without protection, one upset in roughly 1360 cycles is usually enough to break the run. With TMR the "
   "program survives until two ALUs are wrong on the *same bit* in the *same cycle*.")
 p()
 

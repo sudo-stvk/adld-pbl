@@ -33,226 +33,252 @@
 0016: 0250              ADD  r1, r1, r2
 0017: 2455 3455         LI   r2, 0x5555
 0019: 2600 3641         LI   r3, 'A'
-001b: 7efe              CALL check
+001b: 7e79              CALL check
                         ; ---- B: SUB
 001c: 2255 3255         LI   r1, 0x5555
 001e: 2412 3434         LI   r2, 0x1234
 0020: 0251              SUB  r1, r1, r2
 0021: 2443 3421         LI   r2, 0x4321
 0023: 2600 3642         LI   r3, 'B'
-0025: 7ef4              CALL check
+0025: 7e6f              CALL check
                         ; ---- C: AND   D: OR   E: XOR
 0026: 22f0 32f0         LI   r1, 0xF0F0
 0028: 243c 343c         LI   r2, 0x3C3C
 002a: 0252              AND  r1, r1, r2
 002b: 2430 3430         LI   r2, 0x3030
 002d: 2600 3643         LI   r3, 'C'
-002f: 7eea              CALL check
+002f: 7e65              CALL check
 0030: 22f0 32f0         LI   r1, 0xF0F0
 0032: 243c 343c         LI   r2, 0x3C3C
 0034: 0253              OR   r1, r1, r2
 0035: 24fc 34fc         LI   r2, 0xFCFC
 0037: 2600 3644         LI   r3, 'D'
-0039: 7ee0              CALL check
+0039: 7e5b              CALL check
 003a: 22f0 32f0         LI   r1, 0xF0F0
 003c: 243c 343c         LI   r2, 0x3C3C
 003e: 0254              XOR  r1, r1, r2
 003f: 24cc 34cc         LI   r2, 0xCCCC
 0041: 2600 3645         LI   r3, 'E'
-0043: 7ed6              CALL check
+0043: 7e51              CALL check
                         ; ---- F: SLL  G: SRL  H: SRA (register shift amount)
 0044: 2200 3201         LI   r1, 1
 0046: 2400 340f         LI   r2, 15
 0048: 0255              SLL  r1, r1, r2
 0049: 2480 3400         LI   r2, 0x8000
 004b: 2600 3646         LI   r3, 'F'
-004d: 7ecc              CALL check
+004d: 7e47              CALL check
 004e: 2280 3200         LI   r1, 0x8000
 0050: 2400 3404         LI   r2, 4
 0052: 0256              SRL  r1, r1, r2
 0053: 2408 3400         LI   r2, 0x0800
 0055: 2600 3647         LI   r3, 'G'
-0057: 7ec2              CALL check
+0057: 7e3d              CALL check
 0058: 2280 3200         LI   r1, 0x8000
 005a: 2400 3404         LI   r2, 4
 005c: 0257              SRA  r1, r1, r2
 005d: 24f8 3400         LI   r2, 0xF800
 005f: 2600 3648         LI   r3, 'H'
-0061: 7eb8              CALL check
+0061: 7e33              CALL check
                         ; ---- I: ADDI with negative immediate
 0062: 2200 3264         LI   r1, 100
 0064: 1262              ADDI r1, r1, -30
 0065: 2400 3446         LI   r2, 70
 0067: 2600 3649         LI   r3, 'I'
-0069: 7eb0              CALL check
+0069: 7e2b              CALL check
                         ; ---- J: ANDI   K: SLLI   L: SRLI   M: SRAI
 006a: 22ab 32cd         LI   r1, 0xABCD
 006c: c24f              ANDI r1, r1, 15
 006d: 2400 340d         LI   r2, 0x000D
 006f: 2600 364a         LI   r3, 'J'
-0071: 7ea8              CALL check
+0071: 7e23              CALL check
 0072: 2200 3203         LI   r1, 3
 0074: 9244              SLLI r1, r1, 4
 0075: 2400 3430         LI   r2, 0x0030
 0077: 2600 364b         LI   r3, 'K'
-0079: 7ea0              CALL check
+0079: 7e1b              CALL check
 007a: 22f0 3200         LI   r1, 0xF000
 007c: a24c              SRLI r1, r1, 12
 007d: 2400 340f         LI   r2, 0x000F
 007f: 2600 364c         LI   r3, 'L'
-0081: 7e98              CALL check
+0081: 7e13              CALL check
 0082: 22f0 3200         LI   r1, 0xF000
 0084: b24c              SRAI r1, r1, 12
 0085: 24ff 34ff         LI   r2, 0xFFFF
 0087: 2600 364d         LI   r3, 'M'
-0089: 7e90              CALL check
+0089: 7e0b              CALL check
                         ; ---- N: LUI + ORI (16-bit constant construction)
 008a: 22be              LUI  r1, 0xBE
 008b: 32ef              ORI  r1, 0xEF
 008c: 24be 34ef         LI   r2, 0xBEEF
 008e: 2600 364e         LI   r3, 'N'
-0090: 7e89              CALL check
-                        ; ---- O: store / load through the SECDED memory
-0091: 2802 3800         LI   r4, 0x0200
-0093: 22ca 32fe         LI   r1, 0xCAFE
-0095: 5305              SW   r1, 5(r4)
-0096: 0200              CLR  r1
-0097: 4305              LW   r1, 5(r4)
-0098: 24ca 34fe         LI   r2, 0xCAFE
-009a: 2600 364f         LI   r3, 'O'
-009c: 7e7d              CALL check
-                        ; ---- P: conditional branches -> one bit per correct decision (expect 0x007F)
-009d: 0200              CLR  r1
-009e: 24ff 34fb         LI   r2, -5
-00a0: 2800 3803         LI   r4, 3
-00a2: 0091              CMP  r2, r2
-00a3: 6401              BNE  p1
-00a4: 3201              ORI  r1, 0x01           ; BEQ-path (not taken BNE)
-00a5: 00a1      p1:     CMP  r2, r4
-00a6: 6201              BEQ  p2
-00a7: 3202              ORI  r1, 0x02
-00a8: 00a1      p2:     CMP  r2, r4             ; -5 < 3 signed
-00a9: 6801              BGE  p3
-00aa: 3204              ORI  r1, 0x04
-00ab: 0111      p3:     CMP  r4, r2             ; 3 >= -5 signed
-00ac: 6601              BLT  p4
-00ad: 3208              ORI  r1, 0x08
-00ae: 0111      p4:     CMP  r4, r2             ; 3 > -5
-00af: 6a01              BGT  p5
-00b0: 7001              J    p6
-00b1: 3210      p5:     ORI  r1, 0x10
-00b2: 0111      p6:     CMP  r4, r2             ; 3 <u 0xFFFB
-00b3: 6c01              BLTU p7
-00b4: 7001              J    p8
-00b5: 3220      p7:     ORI  r1, 0x20
-00b6: 00a1      p8:     CMP  r2, r4             ; 0xFFFB >=u 3
-00b7: 6e01              BGEU p9
-00b8: 7001              J    p10
-00b9: 3240      p9:     ORI  r1, 0x40
-00ba: 2400 347f p10:    LI   r2, 0x007F
-00bc: 2600 3650         LI   r3, 'P'
-00be: 7e5b              CALL check
-                        ; ---- Q: JAL / JR (subroutine returns 0x0051 and link register is correct)
-00bf: 7e57              CALL sub_q
-00c0: 2400 3451         LI   r2, 0x0051
-00c2: 2600 3651         LI   r3, 'Q'
-00c4: 7e55              CALL check
-                        ; ---- R: loop, sum 1..10 = 55
-00c5: 0200              CLR  r1
-00c6: 2800 380a         LI   r4, 10
-00c8: 0260      r_loop: ADD  r1, r1, r4
-00c9: 193f              DEC  r4
-00ca: 65fd              BNE  r_loop
-00cb: 2400 3437         LI   r2, 55
-00cd: 2600 3652         LI   r3, 'R'
-00cf: 7e4a              CALL check
-                        ; ---- S: overflow flag 0x7FFF + 1 -> N=1 V=1 so signed ">= 0" (N xor V = 0)
-00d0: 0200              CLR  r1
-00d1: 247f 34ff         LI   r2, 0x7FFF
-00d3: 1481              ADDI r2, r2, 1
-00d4: 6601              BLT  s1
-00d5: 1241              INC  r1
-00d6: 2400 3401 s1:     LI   r2, 1
-00d8: 2600 3653         LI   r3, 'S'
-00da: 7e3f              CALL check
-                        ; ---- T: memory sweep: RAM[0x300+i] = 3*i, then sum back (expect 360 = 0x168)
-00db: 2803 3800         LI   r4, 0x0300
-00dd: 0200              CLR  r1
-00de: 0400              CLR  r2
-00df: 5500      t1:     SW   r2, 0(r4)
-00e0: 1483              ADDI r2, r2, 3
-00e1: 1901              INC  r4
-00e2: 1241              INC  r1
-00e3: 1070              CMPI r1, 16
-00e4: 65fa              BNE  t1
-00e5: 2803 3800         LI   r4, 0x0300
-00e7: 0200              CLR  r1
-00e8: 0600              CLR  r3
-00e9: 4500      t2:     LW   r2, 0(r4)
-00ea: 0250              ADD  r1, r1, r2
-00eb: 1901              INC  r4
-00ec: 16c1              INC  r3
-00ed: 10f0              CMPI r3, 16
-00ee: 65fa              BNE  t2
-00ef: 2401 3468         LI   r2, 0x0168
-00f1: 2600 3654         LI   r3, 'T'
-00f3: 7e26              CALL check
-                
-                        ; ---- verdict ----------------------------------------------------------------
-00f4: 2800 380a         LI   r4, 10
-00f6: 5983              SW   r4, TTY(r6)
-00f7: 4810              LW   r4, FAILS(r0)
-00f8: 0101              CMP  r4, r0
-00f9: 640e              BNE  failed
-00fa: 2800 3850         LI   r4, 'P'
-00fc: 5983              SW   r4, TTY(r6)
-00fd: 2800 3841         LI   r4, 'A'
-00ff: 5983              SW   r4, TTY(r6)
-0100: 2800 3853         LI   r4, 'S'
-0102: 5983              SW   r4, TTY(r6)
-0103: 5983              SW   r4, TTY(r6)
-0104: 2260 320d         LI   r1, 0x600D
-0106: 5382              SW   r1, 2(r6)          ; score display shows 600D
-0107: f000              HALT
-0108: 2800 3846 failed: LI   r4, 'F'
-010a: 5983              SW   r4, TTY(r6)
-010b: 2800 3841         LI   r4, 'A'
-010d: 5983              SW   r4, TTY(r6)
-010e: 2800 3849         LI   r4, 'I'
-0110: 5983              SW   r4, TTY(r6)
-0111: 2800 384c         LI   r4, 'L'
-0113: 5983              SW   r4, TTY(r6)
-0114: 4210              LW   r1, FAILS(r0)
-0115: 5382              SW   r1, 2(r6)          ; score display shows number of failed tests
-0116: f000              HALT
+0090: 7e04              CALL check
+0091: 601d              BR   test_o             ; jump over mid-program subroutines (also exercises BR)
                 
                 ; ---------------------------------------------------------------------------------------
-0117: 2200 3251 sub_q:  LI   r1, 0x0051
-0119: 81c0              RET
+0092: 2200 3251 sub_q:  LI   r1, 0x0051
+0094: 81c0              RET
                 
                 ; check: print r3 (letter), r1 in hex, then '.' if r1 == r2 else 'X' (and count failure)
-011a: 0bc0      check:  MOV  r5, r7
-011b: 5783              SW   r3, TTY(r6)
-011c: 7e0f              CALL puthex
-011d: 0051              CMP  r1, r2
-011e: 6206              BEQ  ck_ok
-011f: 4810              LW   r4, FAILS(r0)
-0120: 1901              INC  r4
-0121: 5810              SW   r4, FAILS(r0)
-0122: 2800 3858         LI   r4, 'X'
-0124: 7002              J    ck_out
-0125: 2800 382e ck_ok:  LI   r4, '.'
-0127: 5983      ck_out: SW   r4, TTY(r6)
-0128: 2800 3820         LI   r4, ' '
-012a: 5983              SW   r4, TTY(r6)
-012b: 8140              JR   r5
+0095: 0bc0      check:  MOV  r5, r7
+0096: 5783              SW   r3, TTY(r6)
+0097: 7e0f              CALL puthex
+0098: 0051              CMP  r1, r2
+0099: 6206              BEQ  ck_ok
+009a: 4810              LW   r4, FAILS(r0)
+009b: 1901              INC  r4
+009c: 5810              SW   r4, FAILS(r0)
+009d: 2800 3858         LI   r4, 'X'
+009f: 7002              J    ck_out
+00a0: 2800 382e ck_ok:  LI   r4, '.'
+00a2: 5983      ck_out: SW   r4, TTY(r6)
+00a3: 2800 3820         LI   r4, ' '
+00a5: 5983              SW   r4, TTY(r6)
+00a6: 8140              JR   r5
                 
                 ; puthex: print r1 as 4 hex digits (uses r3, r4; table in RAM[0..15])
-012c: 160c      puthex: ADDI r3, r0, 12
-012d: 085e      ph_l:   SRL  r4, r1, r3
-012e: c90f              ANDI r4, r4, 15
-012f: 4900              LW   r4, 0(r4)
-0130: 5983              SW   r4, TTY(r6)
-0131: 16fc              ADDI r3, r3, -4
-0132: 69fa              BGE  ph_l
-0133: 81c0              RET
+00a7: 160c      puthex: ADDI r3, r0, 12
+00a8: 085e      ph_l:   SRL  r4, r1, r3
+00a9: c90f              ANDI r4, r4, 15
+00aa: 4900              LW   r4, 0(r4)
+00ab: 5983              SW   r4, TTY(r6)
+00ac: 16fc              ADDI r3, r3, -4
+00ad: 69fa              BGE  ph_l
+00ae: 81c0              RET
+                
+                        ; ---- O: store / load through the SECDED memory
+00af: 2802 3800 test_o: LI   r4, 0x0200
+00b1: 22ca 32fe         LI   r1, 0xCAFE
+00b3: 5305              SW   r1, 5(r4)
+00b4: 0200              CLR  r1
+00b5: 4305              LW   r1, 5(r4)
+00b6: 24ca 34fe         LI   r2, 0xCAFE
+00b8: 2600 364f         LI   r3, 'O'
+00ba: 7fda              CALL check
+                        ; ---- P: conditional branches -> one bit per correct decision (expect 0x007F)
+00bb: 0200              CLR  r1
+00bc: 24ff 34fb         LI   r2, -5
+00be: 2800 3803         LI   r4, 3
+00c0: 0091              CMP  r2, r2
+00c1: 6401              BNE  p1
+00c2: 3201              ORI  r1, 0x01           ; BEQ-path (not taken BNE)
+00c3: 00a1      p1:     CMP  r2, r4
+00c4: 6201              BEQ  p2
+00c5: 3202              ORI  r1, 0x02
+00c6: 00a1      p2:     CMP  r2, r4             ; -5 < 3 signed
+00c7: 6801              BGE  p3
+00c8: 3204              ORI  r1, 0x04
+00c9: 0111      p3:     CMP  r4, r2             ; 3 >= -5 signed
+00ca: 6601              BLT  p4
+00cb: 3208              ORI  r1, 0x08
+00cc: 0111      p4:     CMP  r4, r2             ; 3 > -5
+00cd: 6a01              BGT  p5
+00ce: 7001              J    p6
+00cf: 3210      p5:     ORI  r1, 0x10
+00d0: 0111      p6:     CMP  r4, r2             ; 3 <u 0xFFFB
+00d1: 6c01              BLTU p7
+00d2: 7001              J    p8
+00d3: 3220      p7:     ORI  r1, 0x20
+00d4: 00a1      p8:     CMP  r2, r4             ; 0xFFFB >=u 3
+00d5: 6e01              BGEU p9
+00d6: 7001              J    p10
+00d7: 3240      p9:     ORI  r1, 0x40
+00d8: 2400 347f p10:    LI   r2, 0x007F
+00da: 2600 3650         LI   r3, 'P'
+00dc: 7fb8              CALL check
+                        ; ---- Q: JAL / JR (subroutine returns 0x0051 and link register is correct)
+00dd: 7fb4              CALL sub_q
+00de: 2400 3451         LI   r2, 0x0051
+00e0: 2600 3651         LI   r3, 'Q'
+00e2: 7fb2              CALL check
+                        ; ---- R: loop, sum 1..10 = 55
+00e3: 0200              CLR  r1
+00e4: 2800 380a         LI   r4, 10
+00e6: 0260      r_loop: ADD  r1, r1, r4
+00e7: 193f              DEC  r4
+00e8: 65fd              BNE  r_loop
+00e9: 2400 3437         LI   r2, 55
+00eb: 2600 3652         LI   r3, 'R'
+00ed: 7fa7              CALL check
+                        ; ---- S: overflow flag 0x7FFF + 1 -> N=1 V=1 so signed ">= 0" (N xor V = 0)
+00ee: 0200              CLR  r1
+00ef: 247f 34ff         LI   r2, 0x7FFF
+00f1: 1481              ADDI r2, r2, 1
+00f2: 6601              BLT  s1
+00f3: 1241              INC  r1
+00f4: 2400 3401 s1:     LI   r2, 1
+00f6: 2600 3653         LI   r3, 'S'
+00f8: 7f9c              CALL check
+                        ; ---- T: memory sweep: RAM[0x300+i] = 3*i, then sum back (expect 360 = 0x168)
+00f9: 2803 3800         LI   r4, 0x0300
+00fb: 0200              CLR  r1
+00fc: 0400              CLR  r2
+00fd: 5500      t1:     SW   r2, 0(r4)
+00fe: 1483              ADDI r2, r2, 3
+00ff: 1901              INC  r4
+0100: 1241              INC  r1
+0101: 1070              CMPI r1, 16
+0102: 65fa              BNE  t1
+0103: 2803 3800         LI   r4, 0x0300
+0105: 0200              CLR  r1
+0106: 0600              CLR  r3
+0107: 4500      t2:     LW   r2, 0(r4)
+0108: 0250              ADD  r1, r1, r2
+0109: 1901              INC  r4
+010a: 16c1              INC  r3
+010b: 10f0              CMPI r3, 16
+010c: 65fa              BNE  t2
+010d: 2401 3468         LI   r2, 0x0168
+010f: 2600 3654         LI   r3, 'T'
+0111: 7f83              CALL check
+                        ; ---- U: BR (op=6 cond=0), BLT taken, BGT equal (not taken), CMPI rs,0 unsigned
+0112: 0200              CLR  r1
+0113: 6001              BR   u1
+0114: 3280              ORI  r1, 0x80           ; skipped by BR
+0115: 3201      u1:     ORI  r1, 0x01
+0116: 24ff 34fb         LI   r2, -5
+0118: 2800 3803         LI   r4, 3
+011a: 00a1              CMP  r2, r4             ; -5 < 3 -> BLT taken
+011b: 6601              BLT  u2
+011c: 7001              J    u3
+011d: 3202      u2:     ORI  r1, 0x02
+011e: 0121      u3:     CMP  r4, r4             ; 3 == 3 -> BGT must NOT be taken (!Z check)
+011f: 6a01              BGT  u4
+0120: 3204              ORI  r1, 0x04
+0121: 0101      u4:     CMPI r4, 0              ; 3 >=u 0 -> C=1, BGEU taken
+0122: 6e01              BGEU u5
+0123: 7001              J    u6
+0124: 3208      u5:     ORI  r1, 0x08
+0125: 0101      u6:     CMPI r4, 0              ; 3 <u 0 -> C=1, BLTU must NOT be taken
+0126: 6c01              BLTU u7
+0127: 3210              ORI  r1, 0x10
+0128: 2400 341f u7:     LI   r2, 0x001F
+012a: 2600 3655         LI   r3, 'U'
+012c: 7f68              CALL check
+                
+                        ; ---- verdict ----------------------------------------------------------------
+012d: 2800 380a         LI   r4, 10
+012f: 5983              SW   r4, TTY(r6)
+0130: 4810              LW   r4, FAILS(r0)
+0131: 0101              CMP  r4, r0
+0132: 640e              BNE  failed
+0133: 2800 3850         LI   r4, 'P'
+0135: 5983              SW   r4, TTY(r6)
+0136: 2800 3841         LI   r4, 'A'
+0138: 5983              SW   r4, TTY(r6)
+0139: 2800 3853         LI   r4, 'S'
+013b: 5983              SW   r4, TTY(r6)
+013c: 5983              SW   r4, TTY(r6)
+013d: 2260 320d         LI   r1, 0x600D
+013f: 5382              SW   r1, 2(r6)          ; score display shows 600D
+0140: f000              HALT
+0141: 2800 3846 failed: LI   r4, 'F'
+0143: 5983              SW   r4, TTY(r6)
+0144: 2800 3841         LI   r4, 'A'
+0146: 5983              SW   r4, TTY(r6)
+0147: 2800 3849         LI   r4, 'I'
+0149: 5983              SW   r4, TTY(r6)
+014a: 2800 384c         LI   r4, 'L'
+014c: 5983              SW   r4, TTY(r6)
+014d: 4210              LW   r1, FAILS(r0)
+014e: 5382              SW   r1, 2(r6)          ; score display shows number of failed tests
+014f: f000              HALT

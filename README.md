@@ -1,6 +1,6 @@
 # SiliconShield-X
 
-**A fault-tolerant 16-bit RISC processor with triple modular redundancy, error-correcting memory and interactive graphics. It is built and simulated entirely in Logisim Evolution 3.7.2.**
+**A fault-tolerant 16-bit RISC processor with triple modular redundancy, error-correcting memory and interactive graphics. It is built and simulated entirely in Logisim Evolution (compatible with v3.7.2 through v5.0.0+).**
 
 ADLD experiential learning, Domain 1 (digital system design with combinational and sequential circuits).
 
@@ -48,13 +48,15 @@ ADLD experiential learning, Domain 1 (digital system design with combinational a
 
 ## Running it in Logisim
 
-1. Open `SiliconShield-X.circ` (Pong) or `SiliconShield-X_selftest.circ` in Logisim Evolution 3.7.2.
+1. Open `SiliconShield-X.circ` (Pong) or `SiliconShield-X_selftest.circ` in Logisim Evolution (3.7.2 through 5.0.0+; generated `.circ` files target the 3.7.2 schema so they open cleanly on both lab PCs and newer 5.0.0+ installs).
 2. **Simulate → Tick Frequency → the highest value**, then **Simulate → Ticks Enabled** (Ctrl+K).
 3. **Ctrl+R** (Simulate → Reset Simulation) restarts from the same initial state: PC = 0, RAM and display cleared.
-4. Flip a switch by clicking it with the **Poke tool** (hand icon). For Pong, click the **Keyboard** component with the Poke tool, then type `w` (up) and `s` (down).
+4. Flip a switch by clicking it with the **Poke tool** (hand icon). For Pong, click the **Keyboard** component with the Poke tool, then type `w`/`W` (up) and `s`/`S` (down). The scoreboard below the screen shows **WHITE (YOU)** vs **BLUE (CPU)** in decimal (`00`–`99`).
 5. To run a different program, right-click `INSTRUCTION_ROM` → **Load Image…** → choose a `programs/*.hex` file, then press Ctrl+R.
 
-Speed: Logisim 3.7.2 simulates this circuit at about 100 clock cycles per second (I measured this; the logic of a full fault-tolerant CPU is large). The self-test (1,301 cycles) finishes in about 15 seconds. Pong needs about 70 cycles per frame, so it runs as **slow-motion Pong (about 1–2 frames/s)**. That's enough to show paddle control, bouncing, scoring and the effect of faults. The `DELAY` constant in `pong.asm` is 0.
+Speed: Logisim 3.7.2 simulates this circuit at about 100 clock cycles per second (Logisim 5.0.0 runs several times faster). The self-test (1,364 cycles) finishes in about 15 seconds on 3.7.2 (a few seconds on 5.0.0). Pong needs about 70 cycles per frame, so it runs smoothly enough to show paddle control, bouncing, scoring and the effect of faults. The `DELAY` constant in `pong.asm` is 0.
+
+Layout: All fault-injection switches, clock, keyboard, status LEDs, counters, registers, 32×32 RGB display, score digits and TTY are grouped into a compact top-left **Demo Panel** (~1180 × 815 px) so the entire demo fits on one screen at 100 % zoom, with the CPU, ROM and MMIO glue placed below it.
 
 ## Demo script (about 10 minutes)
 
@@ -63,9 +65,9 @@ Speed: Logisim 3.7.2 simulates this circuit at about 100 clock cycles per second
 **B. TMR masks an ALU fault.** Ctrl+R, set **FAULT_A = 1**, run. You still get `PASS`, but the **MISMATCH** and **BAD_A** LEDs light and **CNT_TMR** counts every masked fault.
 Set **FAULT_B = 1** as well: two of three ALUs are now wrong, TMR is defeated, and the program goes wrong. This is the stated limit of TMR.
 
-**C. Without protection the same fault breaks the program.** Ctrl+R, **FAULT_A = 1, PROT_OFF = 1**: no output, the program runs wild. Single-event upset: with PROT_OFF = 0, toggle **SEU_A** 0 → 1 during a run; exactly one cycle is corrupted and masked.
+**C. Without protection the same fault breaks the program.** Ctrl+R, **FAULT_A = 1, PROT_OFF = 1**: no output, the program runs wild, and **CNT_TMR** stays 0 because protection is bypassed. Single-event upset: with PROT_OFF = 0, toggle **SEU_A** 0 → 1 during a run; exactly one cycle is corrupted and masked.
 
-**D. SECDED memory.** Ctrl+R, **MEM_FLIP1 = 1**: every word read from RAM has one flipped bit. You still get `PASS`, the **ECC_FIX** LED flashes and **CNT_ECC** reaches 98.
+**D. SECDED memory.** Ctrl+R, **MEM_FLIP1 = 1**: every word read from RAM has one flipped bit. You still get `PASS`, the **ECC_FIX** LED flashes and **CNT_ECC** reaches 102.
 With **PROT_OFF = 1**, the hex digits print as garbage (`A7777. B6103 …`) and the run ends in `FAIL`.
 With **MEM_FLIP2 = 1** (protection on), the first read gives a double error: **ECC_FATAL** and **HALTED** light up and the CPU stops before using the bad data.
 
@@ -75,18 +77,23 @@ With **MEM_FLIP2 = 1** (protection on), the first read gives a double error: **E
 
 ## Setup for teammates (only needed to rebuild or run the tests)
 
-You only need Logisim Evolution to *open* the `.circ` files. To rebuild or run the tests you also need:
+You only need Logisim Evolution (3.7.2 through 5.0.0+) to *open* the `.circ` files. The `.circ` files target the 3.7.2 XML schema so they work across both older lab installs and 5.0.0+.
 
-* **Python 3.10+** (`pip install matplotlib` only for the reliability chart)
-* **A JDK 16 or newer** (`java` and `javac` on PATH, or set `JAVA_HOME`)
-* **The Logisim Evolution 3.7.2 jar** (`logisim-evolution-3.7.2-all.jar`). The scripts find it in this order:
-  1. the environment variable `LOGISIM_JAR`
-     * cmd: `set LOGISIM_JAR=C:\path\to\logisim-evolution-3.7.2-all.jar`
-     * PowerShell: `$env:LOGISIM_JAR="C:\path\to\logisim-evolution-3.7.2-all.jar"`
-  2. a file named `logisim.local` in the project root, containing the jar path on one line. It is git-ignored, so each person keeps their own.
-  3. an automatic search of `lib/`, `~/Downloads`, `~/Desktop`, your home folder and Program Files
+To rebuild the `.circ` files (`python build.py`), you only need **Python 3.10+** (all component and subcircuit pin geometries are cached in `tools/probe_cache.json`; `pip install matplotlib` is only needed for the reliability chart).
 
-Check your setup with `python tools/config.py`. It prints the jar and Java it found, and compiles the helper tools in `tools/*.java`.
+To run the headless co-simulation tests (`python tests/run_tests.py`), you also need a Logisim Evolution CLI runtime (either option works):
+
+* **Logisim Evolution 5.0.0+ native binary** (e.g. Windows `.msi` installer at `C:\Program Files\logisim-evolution\logisim-evolution.exe` — bundles its own OpenJDK 21 runtime, no separate JDK needed), **or**
+* **A Logisim Evolution `.jar` + compatible JDK**: JDK **21+** for Logisim 5.0.0+, or JDK **16+** for Logisim 3.7.2–4.x (`java` and `javac` on PATH, or set `JAVA_HOME`; `javac` is only needed if probing new uncached components).
+
+The scripts discover Logisim automatically in this priority order:
+1. `LOGISIM_PATH` environment variable (`.exe`, native binary, or `.jar`; legacy `LOGISIM_JAR` and a git-ignored `logisim.local` file in the project root are also supported):
+   * cmd: `set LOGISIM_PATH=C:\Program Files\logisim-evolution\logisim-evolution.exe`
+   * PowerShell: `$env:LOGISIM_PATH="C:\Program Files\logisim-evolution\logisim-evolution.exe"`
+2. Installed native `logisim-evolution.exe` / system `logisim-evolution` binary
+3. Any `logisim-evolution*.jar` in `lib/`, `~/Downloads`, `~/Desktop`, your home folder, or Program Files, paired with a compatible Java runtime
+
+Check your setup with `python tools/config.py`. It prints the Logisim CLI and Java runtime it found.
 
 ## Rebuilding / verifying
 

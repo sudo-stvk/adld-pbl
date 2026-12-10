@@ -41,7 +41,7 @@ After SUB/CMP, C = 1 means "no borrow" (rs ≥ rt unsigned).
 ### Pseudo-instructions (assembler)
 
 `NOP`, `MOV rd, rs`, `CLR rd`, `INC rd`, `DEC rd`, `NEG rd, rs`, `CMP rs, rt` (= SUB r0, rs, rt),
-`CMPI rs, k` (= ADDI r0, rs, −k), `LI rd, imm16` (= LUI + ORI, always 2 words),
+`CMPI rs, k` (= ADDI r0, rs, −k; or SUB r0, rs, r0 when k = 0), `LI rd, imm16` (= LUI + ORI, always 2 words),
 `J label`, `CALL label` (= JAL r7), `RET` (= JR r7).
 Directives: `.equ NAME value`, `.org addr`, `.word v, ...`. Character literals: `'a'`.
 

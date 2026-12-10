@@ -37,7 +37,8 @@ MAXCYC = 4000
 
 
 def run_logisim(circ, fmt):
-    r = subprocess.run([config.java_tool("java"), "-jar", config.find_jar(), "-t", fmt, circ], capture_output=True, text=True, timeout=600)
+    cmd = config.find_logisim_cmd() + ["-t", fmt, circ]
+    r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=600)
     return r.stdout
 
 
@@ -89,7 +90,7 @@ def main():
         tty1 = hw["tty"].strip().replace("\n", " / ")
         rows.append(f"| {name} | {', '.join(f'{k}={v:#x}' if k == 'FAULT_MASK' else k for k, v in sw.items()) or '-'} "
                     f"| {expect} | {verdict} | {hw['cyc']} | {hw['tmr']} | {hw['ecc']} | {hw['halted']} | "
-                    f"{hw['fatal']} | {'yes' if same else 'NO'} |\n|  |  | TTY: `{tty1[:150]}` | | | | | | | |")
+                    f"{hw['fatal']} | {'yes' if same else 'NO'} |\n|  |  | TTY: `{tty1[:180]}` | | | | | | | |")
     if not only:
         with open(os.path.join(ROOT, "tests", "results.md"), "w", encoding="utf-8") as f:
             f.write(f"# Co-simulation results: {os.path.basename(asm)}\n\n")

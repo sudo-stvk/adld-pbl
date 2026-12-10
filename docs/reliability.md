@@ -27,7 +27,7 @@ TMR beats a single ALU only while R > 0.5; at R = 0.5 both give 0.5. The identic
 
 ## 2. Whole-program success under random ALU upsets
 
-`selftest.asm` (about 1300 cycles) was run 200 times per point. In every cycle, each ALU independently gets a random single-bit upset with probability p. A trial succeeds when the program prints PASS. Any wrong result, hang or crash counts as a failure.
+`selftest.asm` (about 1360 cycles) was run 200 times per point. In every cycle, each ALU independently gets a random single-bit upset with probability p. A trial succeeds when the program prints PASS. Any wrong result, hang or crash counts as a failure.
 
 | upset probability p per ALU per cycle | success, protection OFF | success, TMR ON | faults masked per run (avg) |
 |---|---|---|---|
@@ -38,7 +38,7 @@ TMR beats a single ALU only while R > 0.5; at R = 0.5 both give 0.5. The identic
 | 0.02 | 0.0% | 97.5% | 78.6 |
 | 0.05 | 0.5% | 83.5% | 220.4 |
 
-Without protection, one upset in roughly 1300 cycles is usually enough to break the run. With TMR the program survives until two ALUs are wrong on the *same bit* in the *same cycle*.
+Without protection, one upset in roughly 1360 cycles is usually enough to break the run. With TMR the program survives until two ALUs are wrong on the *same bit* in the *same cycle*.
 
 ## 3. SECDED (22,16) memory
 
@@ -56,7 +56,7 @@ All single-bit errors are corrected and all double-bit errors are detected. With
 
 ## 4. Cost summary
 
-* selftest.asm: 1301 cycles (single-cycle CPU, so 1 instruction per cycle)
+* selftest.asm: 1364 cycles (single-cycle CPU, so 1 instruction per cycle)
 * TMR: 3 x ALU16 + an 18-bit majority voter + 3 comparators. No extra cycles, because voting is combinational.
 * SECDED: 22-bit RAM words (+37.5 %), an encoder (6 XOR trees) and a decoder (6 XOR trees, a 5-to-32 decoder, a 22-bit XOR). No extra cycles.
 * Double-error halt latency: **0 cycles**. The bad load never reaches the register file, and the CPU is halted at the end of that same cycle.

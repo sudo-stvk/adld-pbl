@@ -380,7 +380,8 @@ def build(program_words, overrides=None):
     c.reg("dedD", "dedLatched", "clk", 1, label="ECC_FATAL_FF")
     c.and_(["MEMWR", "isIO", "run"], "ioWE")
     c.and_(["MEMRD", "isIO", "run"], "ioRE")
-    c.and_(["mism", "run"], "mismEv")
+    c.not_("PROT_OFF", "protOn")
+    c.and_(["mism", "run", "protOn"], "mismEv")
     c.col()
     for nm, en in (("TMR_MASKED", "mismEv"), ("ECC_CORRECTED", "secEv"), ("CYCLES", "run")):
         k = c.put("Memory", "Counter", width=16, max="0xffff", label=nm, appearance="classic")
@@ -398,29 +399,16 @@ def build(program_words, overrides=None):
         c.pin_out(nm, w, net=net)
 
     # ---------------------------------------------------------------------------------------------
-    # main : CPU + instruction ROM + peripherals + switches
+    # main : compact top-left Demo Panel (y < 850) + internal CPU/ROM/MMIO glue below (y >= 920)
     P.probe_sub(cpu, BUILD)
     mn = P.add(Circuit("main"), main=True)
     c = mn
-    c.text(700, 20, "SiliconShield-X : fault-tolerant 16-bit RISC computer  (Simulate > Ticks Enabled, Ctrl+R = reset)", 20)
-    # switches
-    c.at(200, 80)
-    c.text(330, 55, "FAULT INJECTION / PROTECTION SWITCHES", 14)
-    sw = [("PROT_OFF", 1, "1 = protection bypassed (raw ALU-A, uncorrected RAM)"),
-          ("FAULT_A", 1, "1 = corrupt ALU-A output (persistent)"),
-          ("FAULT_B", 1, "1 = also corrupt ALU-B (2 faults defeat TMR)"),
-          ("SEU_A", 1, "0->1 = single-cycle upset of ALU-A"),
-          ("FAULT_MASK", 16, "bits flipped in faulty ALU (0 = use 0x0004)"),
-          ("MEM_FLIP1", 1, "1 = flip 1 bit of every word read from RAM"),
-          ("MEM_FLIP2", 1, "1 = flip 2 bits of every word read from RAM")]
-    for nm, w, desc in sw:
-        if nm in overrides and nm != "MAXCYC":
-            c.const(int(overrides[nm]), w, nm, gap=50)
-        else:
-            c.pin_in(nm, w, gap=50)
-        c.text(c.cx + 420, c.cy - 70, desc, 11, bold=False)
-    # SEU one-shot + default mask
-    c.col(760)
+    c.text(640, 30, "SiliconShield-X : fault-tolerant 16-bit RISC computer  (Simulate > Ticks Enabled, Ctrl+R = reset)", 18)
+
+    # ===== INTERNAL ARCHITECTURE (placed below Demo Panel, y >= 920; wired first so Probe nets know widths) =====
+    c.text(640, 890, "INTERNAL ARCHITECTURE  (Fault Logic, Instruction ROM, CPU, MMIO Decode)", 14)
+    c.at(120, 940)
+    # SEU one-shot + default fault mask
     c.reg("SEU_A", "seuPrev", "clk", 1, label="SEU_EDGE")
     c.not_("seuPrev", "nSeuPrev")
     c.and_(["SEU_A", "nSeuPrev"], "seuPulse")
@@ -429,44 +417,21 @@ def build(program_words, overrides=None):
     c.cmp_eq("FAULT_MASK", "zero16", "maskIsZero", 16)
     c.const(isa.DEFAULT_ALU_FAULT_MASK, 16, "defMask")
     c.mux(["FAULT_MASK", "defMask"], "maskIsZero", "mask", 16)
-    c.put("Wiring", "Clock", label="CLK", gap=40)
-    c.connect(c.comps[-1], 0, "clk")
-    # instruction ROM + CPU
-    c.col(300)
+    # instruction ROM
+    c.col(280)
     rom = c.put("Memory", "ROM", addrWidth=12, dataWidth=16, label="INSTRUCTION_ROM", labelvisible="true",
                 contents=rom_contents(12, 16, program_words))
     c.wire_up(rom, {"Address": "pc12", "Data": "INSTR"})
     c.splitg("PC", 16, [(0, 11, "pc12"), (12, 15, None)])
-    c.col(300)
+    # CPU core
+    c.col(280)
     u = c.putsub(cpu, label="U_CPU")
     c.wire_up(u, {"clk": "clk", "INSTR": "INSTR", "IO_RDATA": "ioRdata", "PROT_OFF": "PROT_OFF",
                   "FAULT_A": "faultA", "FAULT_B": "FAULT_B", "FAULT_MASK": "mask", "MEM_FLIP1": "MEM_FLIP1",
                   "MEM_FLIP2": "MEM_FLIP2", **{nm: nm for nm, w, net in outs}})
-    # status column
-    c.col(300)
-    c.text(c.cx + 60, c.cy - 20, "STATUS", 14)
-    leds = [("HALTED", "#ff0000"), ("ECC_FATAL", "#ff0000"), ("MISMATCH", "#ffa000"), ("BAD_A", "#ffa000"),
-            ("BAD_B", "#ffa000"), ("BAD_C", "#ffa000"), ("ECC_FIX", "#00c000")]
-    for nm, col in leds:
-        l = c.put("IO", "LED", gap=20, color=col, label=nm, facing="west")
-        c.connect(l, 0, nm)
-    for nm in ("PC", "INSTR", "CNT_TMR", "CNT_ECC", "CNT_CYC", "FLAGS"):
-        c.probe(nm, nm)
-    for k in range(1, 8):
-        c.probe(f"R{k}", f"R{k}")
-    if "MAXCYC" in overrides:   # test build: stop after N cycles and expose counters
-        c.const(int(overrides["MAXCYC"]), 16, "maxcyc")
-        cc = c.put("Arithmetic", "Comparator", width=16, mode="unsigned")
-        c.wire_up(cc, {0: "CNT_CYC", 1: "maxcyc", 3: "cycEq"})
-        c.or_(["HALTED", "cycEq"], "haltT")
-        c.pin_out("halt", 1, net="haltT")
-        for nm in ("CNT_CYC", "CNT_TMR", "CNT_ECC", "HALTED", "ECC_FATAL", "R1"):
-            c.pin_out("T_" + nm, 16 if nm.startswith(("CNT", "R")) else 1, net=nm)
-    else:
-        c.pin_out("halt", 1, net="HALTED")
     # MMIO decode
-    c.col(300)
-    c.text(c.cx + 100, c.cy - 20, "MEMORY-MAPPED I/O  FF00 pixel | FF01 key | FF02 score | FF03 tty", 12)
+    c.col(280)
+    c.text(c.cx + 80, c.cy - 20, "MMIO DECODE (FF00..FF03)", 12)
     for k, nm in enumerate(("selPix", "selKey", "selScore", "selTty")):
         c.const(k, 8, f"a{k}")
         c.cmp_eq("IO_ADDR", f"a{k}", nm, 8)
@@ -475,41 +440,93 @@ def build(program_words, overrides=None):
     c.and_(["IO_WE", "selScore"], "scoreWE")
     c.and_(["IO_WE", "selTty"], "ttyWE")
     c.const(0, 1, "zero1")
-    # keyboard read data
-    c.col()
-    kb = c.put("IO", "Keyboard", gap=80)
-    c.wire_up(kb, {"Clock": "clk", "Read enable": "keyRE", "Clear": "zero1", "Available": "keyAvail",
-                   "Data": "keyData"})
+    # Keyboard read mux + pixel RGB expander
+    c.col(280)
     b = c.put("Wiring", "Bit Extender", in_width=7, out_width=16, type="zero"); c.wire_up(b, {1: "keyData", 0: "key16"})
     c.mux(["zero16", "key16"], "keyAvail", "keyVal", 16)
     c.mux(["zero16", "keyVal"], "selKey", "ioRdata", 16)
-    # pixel data -> video
     c.splitg("IO_WDATA", 16, [(0, 4, "px"), (5, 9, "py"), (10, 11, "cB"), (12, 13, "cG"), (14, 15, "cR")])
     c.split("cR", 2, ["r0", "r1"]); c.split("cG", 2, ["g0", "g1"]); c.split("cB", 2, ["b0", "b1"])
     bits24 = []
     for ch in ("b", "g", "r"):
         bits24 += [f"{ch}{i % 2}" for i in range(8)]
     c.split("rgb24", 24, bits24)
-    # score + tty
-    c.col()
+    # Score register, TTY char split, display boot reset (+ headless test pins if MAXCYC)
+    c.col(280)
     c.reg("IO_WDATA", "score", "clk", 16, en="scoreWE", label="SCORE_REG")
     c.splitg("score", 16, [(0, 3, "sc0"), (4, 7, "sc1"), (8, 11, "sc2"), (12, 15, "sc3")])
     c.splitg("IO_WDATA", 16, [(0, 6, "ttyChar"), (7, 15, None)])
-    # power-on reset of the display: cleared to black until the first clock edge (also after Ctrl+R)
     c.const(1, 1, "one1")
     c.reg("one1", "booted", "clk", 1, label="BOOTED")
     c.not_("booted", "vidRst")
-    t = c.put("IO", "TTY", rows=6, cols=32)
-    c.wire_up(t, {"Clock": "clk", "Write enable": "ttyWE", "Data": "ttyChar", "Clear": "zero1"})
-    # display (large) - placed explicitly
-    vx, vy = c.cx + 420, 620
+    if "MAXCYC" in overrides:   # test build: stop after N cycles and expose counters
+        c.col(240)
+        c.const(int(overrides["MAXCYC"]), 16, "maxcyc")
+        cc = c.put("Arithmetic", "Comparator", width=16, mode="unsigned")
+        c.wire_up(cc, {0: "CNT_CYC", 1: "maxcyc", 3: "cycEq"})
+        c.or_(["HALTED", "cycEq"], "haltT")
+        c.pin_out("halt", 1, net="haltT")
+        for nm in ("CNT_CYC", "CNT_TMR", "CNT_ECC", "HALTED", "ECC_FATAL", "R1"):
+            c.pin_out("T_" + nm, 16 if nm.startswith(("CNT", "R")) else 1, net=nm)
+
+    # ===== TOP-LEFT DEMO PANEL (fits cleanly inside ~1300 x 840 px at 100% zoom) =================
+    # --- Left column: Fault-injection switches, clock & keyboard
+    c.text(210, 60, "FAULT INJECTION & CONTROLS", 14)
+    sw = [("PROT_OFF", 1, 180, 100, "bypass TMR + ECC"),
+          ("FAULT_A", 1, 180, 150, "corrupt ALU-A"),
+          ("FAULT_B", 1, 180, 200, "corrupt ALU-B (2=defeat)"),
+          ("SEU_A", 1, 180, 250, "0->1 single-cycle upset"),
+          ("FAULT_MASK", 16, 240, 310, "0 = 0x0004"),
+          ("MEM_FLIP1", 1, 180, 370, "1-bit RAM error (SEC)"),
+          ("MEM_FLIP2", 1, 180, 420, "2-bit RAM error (DED)")]
+    for nm, w, px, py, desc in sw:
+        if nm in overrides and nm != "MAXCYC":
+            c.const(int(overrides[nm]), w, nm, xy=(px, py))
+        else:
+            c.pin_in(nm, w, xy=(px, py))
+        c.text(px + (130 if w == 1 else 120), py, desc, 11, bold=False)
+    clk_comp = c.add("Wiring", "Clock", 180, 480, label="CLK")
+    c.connect(clk_comp, 0, "clk")
+    c.text(310, 480, "system clock (Ctrl+K)", 11, bold=False)
+
+    c.text(200, 560, "KEYBOARD (Poke tool: w / s)", 12)
+    kb = c.add("IO", "Keyboard", 120, 610)
+    c.wire_up(kb, {"Clock": "clk", "Read enable": "keyRE", "Clear": "zero1", "Available": "keyAvail",
+                   "Data": "keyData"})
+
+    # --- Center column: Status LEDs, counters & registers
+    c.text(680, 60, "STATUS & TELEMETRY", 14)
+    leds = [("HALTED", "#ff0000"), ("ECC_FATAL", "#ff0000"), ("MISMATCH", "#ffa000"), ("BAD_A", "#ffa000"),
+            ("BAD_B", "#ffa000"), ("BAD_C", "#ffa000"), ("ECC_FIX", "#00c000")]
+    for idx, (nm, col) in enumerate(leds):
+        l = c.add("IO", "LED", 590, 100 + 40 * idx, color=col, label=nm, facing="west")
+        c.connect(l, 0, nm)
+    for idx, nm in enumerate(("PC", "INSTR", "CNT_CYC", "CNT_TMR", "CNT_ECC", "FLAGS")):
+        c.probe(nm, nm, xy=(590, 400 + 50 * idx))
+    if "MAXCYC" not in overrides:
+        c.pin_out("halt", 1, net="HALTED", xy=(590, 710))
+
+    c.text(810, 80, "REGISTERS", 12)
+    for k in range(1, 8):
+        c.probe(f"R{k}", f"R{k}", xy=(790, 110 + 50 * (k - 1)))
+
+    # --- Right column: 32x32 RGB Display, Score & TTY
+    vx, vy = 1020, 360
+    c.text(1120, 70, "32 x 32 DISPLAY (FF00)", 14)
     v = c.add("IO", "RGB Video", vx, vy, width=32, height=32, scale=8, color="888 RGB (24 bit)", cursor="No Cursor")
     c.wire_up(v, {0: "vidRst", 1: "clk", 2: "pixWE", 3: "px", 4: "py", 5: "rgb24"})
-    c.text(vx + 100, vy - 290, "32 x 32 DISPLAY (FF00)", 14)
-    for k in range(4):
-        h = c.add("IO", "Hex Digit Display", vx + 120 - 50 * k, vy + 160)
-        c.connect(h, "Data", f"sc{k}")
-    c.text(vx + 50, vy + 180, "SCORE (FF02)", 14)
+
+    c.text(1040, 490, "WHITE (YOU)", 12)
+    c.text(1120, 540, "VS", 14)
+    c.text(1200, 490, "BLUE (CPU)", 12)
+    for hx, net, col in ((1010, "sc3", "#222222"), (1060, "sc2", "#222222"),
+                         (1170, "sc1", "#0099cc"), (1220, "sc0", "#0099cc")):
+        h = c.add("IO", "Hex Digit Display", hx, 560, color=col)
+        c.connect(h, "Data", net)
+
+    c.text(1120, 630, "TTY OUTPUT (FF03)", 14)
+    t = c.add("IO", "TTY", 1020, 730, rows=6, cols=32)
+    c.wire_up(t, {"Clock": "clk", "Write enable": "ttyWE", "Data": "ttyChar", "Clear": "zero1"})
     return P
 
 

@@ -140,7 +140,10 @@ class Assembler:
         if mn == "CMP":
             return self.encode("SUB", ["r0", a[0], a[1]], pc)
         if mn == "CMPI":
-            return [I6(1, 0, self.reg(a[0]), -self.ev(a[1]))]
+            v = self.ev(a[1])
+            if v == 0:
+                return self.encode("SUB", ["r0", a[0], "r0"], pc)
+            return [I6(1, 0, self.reg(a[0]), -v)]
         if mn == "LI":
             v = self.ev(a[1]) & 0xFFFF
             rd = self.reg(a[0])

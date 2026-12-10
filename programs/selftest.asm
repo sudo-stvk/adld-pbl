@@ -112,8 +112,41 @@ tab2:   SW   r4, 0(r1)
         LI   r2, 0xBEEF
         LI   r3, 'N'
         CALL check
+        BR   test_o             ; jump over mid-program subroutines (also exercises BR)
+
+; ---------------------------------------------------------------------------------------
+sub_q:  LI   r1, 0x0051
+        RET
+
+; check: print r3 (letter), r1 in hex, then '.' if r1 == r2 else 'X' (and count failure)
+check:  MOV  r5, r7
+        SW   r3, TTY(r6)
+        CALL puthex
+        CMP  r1, r2
+        BEQ  ck_ok
+        LW   r4, FAILS(r0)
+        INC  r4
+        SW   r4, FAILS(r0)
+        LI   r4, 'X'
+        J    ck_out
+ck_ok:  LI   r4, '.'
+ck_out: SW   r4, TTY(r6)
+        LI   r4, ' '
+        SW   r4, TTY(r6)
+        JR   r5
+
+; puthex: print r1 as 4 hex digits (uses r3, r4; table in RAM[0..15])
+puthex: ADDI r3, r0, 12
+ph_l:   SRL  r4, r1, r3
+        ANDI r4, r4, 15
+        LW   r4, 0(r4)
+        SW   r4, TTY(r6)
+        ADDI r3, r3, -4
+        BGE  ph_l
+        RET
+
         ; ---- O: store / load through the SECDED memory
-        LI   r4, 0x0200
+test_o: LI   r4, 0x0200
         LI   r1, 0xCAFE
         SW   r1, 5(r4)
         CLR  r1
@@ -197,6 +230,30 @@ t2:     LW   r2, 0(r4)
         LI   r2, 0x0168
         LI   r3, 'T'
         CALL check
+        ; ---- U: BR (op=6 cond=0), BLT taken, BGT equal (not taken), CMPI rs,0 unsigned
+        CLR  r1
+        BR   u1
+        ORI  r1, 0x80           ; skipped by BR
+u1:     ORI  r1, 0x01
+        LI   r2, -5
+        LI   r4, 3
+        CMP  r2, r4             ; -5 < 3 -> BLT taken
+        BLT  u2
+        J    u3
+u2:     ORI  r1, 0x02
+u3:     CMP  r4, r4             ; 3 == 3 -> BGT must NOT be taken (!Z check)
+        BGT  u4
+        ORI  r1, 0x04
+u4:     CMPI r4, 0              ; 3 >=u 0 -> C=1, BGEU taken
+        BGEU u5
+        J    u6
+u5:     ORI  r1, 0x08
+u6:     CMPI r4, 0              ; 3 <u 0 -> C=1, BLTU must NOT be taken
+        BLTU u7
+        ORI  r1, 0x10
+u7:     LI   r2, 0x001F
+        LI   r3, 'U'
+        CALL check
 
         ; ---- verdict ----------------------------------------------------------------
         LI   r4, 10
@@ -225,34 +282,3 @@ failed: LI   r4, 'F'
         LW   r1, FAILS(r0)
         SW   r1, 2(r6)          ; score display shows number of failed tests
         HALT
-
-; ---------------------------------------------------------------------------------------
-sub_q:  LI   r1, 0x0051
-        RET
-
-; check: print r3 (letter), r1 in hex, then '.' if r1 == r2 else 'X' (and count failure)
-check:  MOV  r5, r7
-        SW   r3, TTY(r6)
-        CALL puthex
-        CMP  r1, r2
-        BEQ  ck_ok
-        LW   r4, FAILS(r0)
-        INC  r4
-        SW   r4, FAILS(r0)
-        LI   r4, 'X'
-        J    ck_out
-ck_ok:  LI   r4, '.'
-ck_out: SW   r4, TTY(r6)
-        LI   r4, ' '
-        SW   r4, TTY(r6)
-        JR   r5
-
-; puthex: print r1 as 4 hex digits (uses r3, r4; table in RAM[0..15])
-puthex: ADDI r3, r0, 12
-ph_l:   SRL  r4, r1, r3
-        ANDI r4, r4, 15
-        LW   r4, 0(r4)
-        SW   r4, TTY(r6)
-        ADDI r3, r3, -4
-        BGE  ph_l
-        RET

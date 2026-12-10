@@ -1,6 +1,6 @@
 import sys, time, subprocess; sys.path.insert(0,'.')
 from circ import *
-import os as _o; sys.path.insert(0, _o.path.join(_o.path.dirname(_o.path.abspath(__file__)), "..")); import config; J = config.find_jar()
+import os as _o; sys.path.insert(0, _o.path.join(_o.path.dirname(_o.path.abspath(__file__)), "..")); import config; LOGISIM_CMD = config.find_logisim_cmd()
 def mk(mode):
     p=Project(); m=p.add(Circuit("main"),main=True); m.at(60,60)
     m.put("Wiring","Clock"); m.connect(m.comps[-1],0,"clk")
@@ -21,5 +21,5 @@ def mk(mode):
             g=m.add("Gates","NOT Gate",x0+30*i,y0,width=16,facing="east",size="30")
         m.connect(g,0,"end"); m.probe("end","END")
     path=f"../build/t_{mode}.circ"; p.write(path)
-    s=time.time(); subprocess.run(["java","-jar",J,"-t","halt",path],capture_output=True); print(mode, round(time.time()-s,1))
+    s=time.time(); subprocess.run(LOGISIM_CMD + ["-t","halt",path],capture_output=True,text=True,encoding="utf-8",errors="replace"); print(mode, round(time.time()-s,1))
 mk("tunnel"); mk("direct")

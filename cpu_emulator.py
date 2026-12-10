@@ -140,7 +140,7 @@ class CPU:
             nxt = rd1
         self.pc = nxt
 
-        if mism:
+        if mism and not self.prot_off:
             self.cnt_tmr += 1
         if sec_ev:
             self.cnt_ecc += 1
