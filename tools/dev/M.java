@@ -1,0 +1,1 @@
+public class M { public static void main(String[] a) throws Exception { for (String c : a) { System.out.println("== "+c); for (var m : Class.forName(c).getDeclaredMethods()) System.out.println(m); for (var f : Class.forName(c).getDeclaredFields()) System.out.println("F "+f);} } }

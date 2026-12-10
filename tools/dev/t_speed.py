@@ -1,0 +1,13 @@
+import sys; sys.path.insert(0,'.')
+from circ import *
+p=Project()
+m=p.add(Circuit("main"),main=True)
+m.at(60,60)
+m.put("Wiring","Clock"); m.connect(m.comps[-1],0,"clk")
+m.const(1,16,"one")
+m.reg("d","q","clk",16)
+m.adder("q","one","d",16)
+m.const(20000,16,"lim")
+m.cmp_eq("q","lim","eq",16)
+m.pin_out("halt",1,net="eq")
+p.write("../build/t_speed.circ")
