@@ -1,0 +1,1285 @@
+                ; =====================================================================================
+                ; SiliconShield-X v2 : 128x128 4-GHOST PAC-MAN (Timer IRQ/RETI + LFSR + DED Rollback)
+                ;   Controls: Poke (hand) tool -> Keyboard box -> w/a/s/d (buffered corner turning)
+                ;   Display : Seamless 4x4 tiled 128x128 RGB Video (16x16 maze, 8x8 px tiles, 6x6 sprites)
+                ;   Score   : Decimal SCORE/10 (left 2 digits) | LIVES (right 2 digits, 03..00)
+                ;   ECC RAM : 0x0000..0x00FF = 16x16 maze (0=empty,1=wall,2=pellet,3=power,4=gate)
+                ;             0x0100..0x0127 = Pac-Man + 4 ghosts (Blinky, Pinky, Inky, Clyde; 8 words each)
+                ;             0x0140..0x015F = game state (score, lives, pellets, timers, combo, level)
+                ; =====================================================================================
+                .equ IO,        0xFF00
+                .equ KEY,       1
+                .equ SCORE_IO,  2
+                .equ TTY,       3
+                .equ VID_X,     4
+                .equ VID_Y,     5
+                .equ VID_PLOT,  6
+                .equ VID_RST,   7
+                .equ LFSR,      8
+                .equ TMR_PER,   9
+                .equ TMR_CTRL,  10
+                .equ CHKPT,     11
+                
+                ; Entity table in ECC RAM (0x0100..0x0127, 8 words per entity)
+                .equ PAC_BASE,  0x0100
+                .equ GH0_BASE,  0x0108  ; Blinky (Red, direct chase)
+                .equ GH1_BASE,  0x0110  ; Pinky  (Pink, 4 tiles ahead)
+                .equ GH2_BASE,  0x0118  ; Inky   (Cyan, Blinky-reflected flank)
+                .equ GH3_BASE,  0x0120  ; Clyde  (Orange, shy chase/scatter)
+                
+                ; Game state block in ECC RAM (0x0140..0x015F)
+                .equ ST_BASE,   0x0140
+                .equ S_SCORE,   0       ; exact 16-bit score (10/50/200/400/800/1600)
+                .equ S_LIVES,   1       ; lives (3..0)
+                .equ S_PELLETS, 2       ; pellets remaining (114..0)
+                .equ S_MODE,    3       ; mode_timer (0..19 scatter, 20..79 chase)
+                .equ S_FRIGHT,  4       ; fright_timer (24..0)
+                .equ S_COMBO,   5       ; ghost eat combo (200 -> 400 -> 800 -> 1600)
+                .equ S_LEVEL,   6       ; level (1..)
+                .equ S_TICK,    7       ; set to 1 by Timer ISR
+                .equ S_BCD,     8       ; 2-digit decimal BCD of (score / 10) for left Hex pair
+                .equ S_GIDX,    9       ; current ghost index (0..3)
+                .equ S_TX,      10      ; ghost target X
+                .equ S_TY,      11      ; ghost target Y
+                .equ S_BDIR,    12      ; best direction scratch
+                .equ S_BDIST,   13      ; best distance scratch
+                .equ S_RET1,    14      ; saved return address (level 1)
+                .equ S_RET2,    15      ; saved return address (level 2)
+                .equ S_CURB,    16      ; current entity base ptr
+                .equ S_TMP1,    17
+                .equ S_TMP2,    18
+                .equ S_TMP3,    19
+                .equ S_TMP4,    20
+                .equ S_TMP5,    21
+                
+                ; 6-bit RRGGBB colours (written directly to VID_PLOT 0xFF06)
+                .equ C_BLACK,   0x00
+                .equ C_BLUE,    0x03    ; maze wall & frightened ghost
+                .equ C_CYAN,    0x0F    ; Inky
+                .equ C_RED,     0x30    ; Blinky
+                .equ C_PINK,    0x33    ; Pinky & ghost gate
+                .equ C_ORANGE,  0x38    ; Clyde
+                .equ C_YELLOW,  0x3C    ; Pac-Man
+                .equ C_PELLET,  0x3E    ; small pellet
+                .equ C_WHITE,   0x3F    ; power pellet & ghost eyes
+                
+                ; =====================================================================================
+                ; VECTOR TABLE (0x0000 = reset, 0x0002 = hardware Timer IRQ vector)
+                ; =====================================================================================
+                .org 0x0000
+0000: 7007              J    start
+0001: 0000              NOP
+                irq_vec:
+0002: 7000              J    isr
+                
+                ; Timer ISR: entered only while wait_tick has TIMER_IE=1 and r4 = ST_BASE (0x0140)
+0003: 1201      isr:    ADDI r1, r0, 1
+0004: 5307              SW   r1, S_TICK(r4)     ; signal frame tick
+0005: 1202              ADDI r1, r0, 2          ; ack IRQ_PENDING (bit1=1) and disarm TIMER_IE (bit0=0)
+0006: 538a              SW   r1, TMR_CTRL(r6)
+0007: d000              RETI
+                
+                ; =====================================================================================
+                ; STARTUP, MAIN FRAME LOOP & ENTITY INIT
+                ; =====================================================================================
+0008: 2cff 3c00 start:  LI   r6, IO
+000a: 2200 3250         LI   r1, 'P'
+000c: 5383              SW   r1, TTY(r6)
+000d: 2200 3241         LI   r1, 'A'
+000f: 5383              SW   r1, TTY(r6)
+0010: 2200 3243         LI   r1, 'C'
+0012: 5383              SW   r1, TTY(r6)
+0013: 2200 324d         LI   r1, 'M'
+0015: 5383              SW   r1, TTY(r6)
+0016: 2200 3241         LI   r1, 'A'
+0018: 5383              SW   r1, TTY(r6)
+0019: 2200 324e         LI   r1, 'N'
+001b: 5383              SW   r1, TTY(r6)
+001c: 2207 3208         LI   r1, 1800           ; programmable hardware timer period (1 frame tick)
+001e: 5389              SW   r1, TMR_PER(r6)
+                
+                new_game:
+001f: 2801 3840         LI   r4, ST_BASE
+0021: 5100              SW   r0, S_SCORE(r4)
+0022: 5108              SW   r0, S_BCD(r4)
+0023: 1203              ADDI r1, r0, 3
+0024: 5301              SW   r1, S_LIVES(r4)
+0025: 1201              ADDI r1, r0, 1
+0026: 5306              SW   r1, S_LEVEL(r4)
+                
+                new_level:
+0027: 2801 3840         LI   r4, ST_BASE
+0029: 5103              SW   r0, S_MODE(r4)
+002a: 5104              SW   r0, S_FRIGHT(r4)
+002b: 5107              SW   r0, S_TICK(r4)
+002c: 2200 32c8         LI   r1, 200
+002e: 5305              SW   r1, S_COMBO(r4)
+002f: 2200 3272         LI   r1, 114
+0031: 5302              SW   r1, S_PELLETS(r4)
+0032: 2203 32f5         LI   r1, init_maze
+0034: 8040              JR   r1                 ; far jump to maze initializer & initial render
+                
+                after_maze:
+0035: 7e56              CALL reset_entities
+0036: 7ebb              CALL show_hud
+0037: 2e00 3e3c         LI   r7, wait_tick
+0039: 2201 327c         LI   r1, draw_all_ents
+003b: 8040              JR   r1                 ; tail far-call -> returns directly to wait_tick!
+                
+                ; ------------------------------------------------------------------ main frame loop ----
+                wait_tick:
+003c: 2801 3840         LI   r4, ST_BASE
+003e: 5107              SW   r0, S_TICK(r4)
+003f: 1201              ADDI r1, r0, 1          ; enable TIMER_IE = 1
+0040: 538a              SW   r1, TMR_CTRL(r6)
+                wt_spin:
+0041: 4307              LW   r1, S_TICK(r4)
+0042: 0041              CMP  r1, r0
+0043: 63fd              BEQ  wt_spin
+0044: 5107              SW   r0, S_TICK(r4)
+                
+                        ; Snapshot R1..R7, FLAGS, PC+1 into DED Shadow Bank at start of EVERY frame tick!
+0045: 518b              SW   r0, CHKPT(r6)
+                
+                        ; 1. Poll & drain keyboard FIFO (buffered corner turning: w/a/s/d)
+0046: 7e8d              CALL poll_keys
+                
+                        ; 2. Advance mode_timer (0..19 scatter, 20..79 chase) & fright_timer
+0047: 2801 3840         LI   r4, ST_BASE
+0049: 4303              LW   r1, S_MODE(r4)
+004a: 1241              INC  r1
+004b: 2400 3450         LI   r2, 80
+004d: 0051              CMP  r1, r2
+004e: 6601              BLT  md_ok
+004f: 0200              CLR  r1
+0050: 5303      md_ok:  SW   r1, S_MODE(r4)
+0051: 4304              LW   r1, S_FRIGHT(r4)
+0052: 0041              CMP  r1, r0
+0053: 620e              BEQ  fr_done
+0054: 127f              DEC  r1
+0055: 5304              SW   r1, S_FRIGHT(r4)
+0056: 0041              CMP  r1, r0
+0057: 640a              BNE  fr_done
+0058: 2401 3408         LI   r2, GH0_BASE
+005a: 1604              ADDI r3, r0, 4
+005b: 4283      fr_clr: LW   r1, 3(r2)
+005c: 107f              CMPI r1, 1
+005d: 6401              BNE  fr_nx
+005e: 5083              SW   r0, 3(r2)
+005f: 1488      fr_nx:  ADDI r2, r2, 8
+0060: 16ff              DEC  r3
+0061: 65f9              BNE  fr_clr
+                fr_done:
+                
+                        ; 3. Move Pac-Man -> check collisions -> check level clear
+0062: 2e00 3e67         LI   r7, after_pac
+0064: 2201 32ce         LI   r1, step_pacman
+0066: 8040              JR   r1
+                after_pac:
+0067: 2e00 3e6c         LI   r7, after_cc1
+0069: 2201 320f         LI   r1, check_collisions
+006b: 8040              JR   r1
+                after_cc1:
+006c: 2801 3840         LI   r4, ST_BASE
+006e: 4302              LW   r1, S_PELLETS(r4)
+006f: 0041              CMP  r1, r0
+0070: 6413              BNE  do_ghosts
+0071: 4306              LW   r1, S_LEVEL(r4)
+0072: 1241              INC  r1
+0073: 5306              SW   r1, S_LEVEL(r4)
+0074: 2200 320a         LI   r1, 10
+0076: 5383              SW   r1, TTY(r6)
+0077: 2200 324c         LI   r1, 'L'
+0079: 5383              SW   r1, TTY(r6)
+007a: 2200 3256         LI   r1, 'V'
+007c: 5383              SW   r1, TTY(r6)
+007d: 2200 324c         LI   r1, 'L'
+007f: 5383              SW   r1, TTY(r6)
+0080: 2200 3221         LI   r1, '!'
+0082: 5383              SW   r1, TTY(r6)
+0083: 71a3              J    new_level
+                
+                do_ghosts:
+                        ; 4. Update all 4 ghosts (Blinky, Pinky, Inky, Clyde)
+0084: 2202 32df         LI   r1, update_ghosts
+0086: 8040              JR   r1
+                after_ghosts:
+0087: 2e00 3e3c         LI   r7, wait_tick
+0089: 2201 320f         LI   r1, check_collisions
+008b: 8040              JR   r1
+                
+                ; reset_entities: place Pac-Man at (7,11) and 4 ghosts (Blinky, Pinky, Inky, Clyde)
+                reset_entities:
+008c: 2801 3800         LI   r4, PAC_BASE
+008e: 1207              ADDI r1, r0, 7
+008f: 5300              SW   r1, 0(r4)
+0090: 120b              ADDI r1, r0, 11
+0091: 5301              SW   r1, 1(r4)
+0092: 1203              ADDI r1, r0, 3
+0093: 5302              SW   r1, 2(r4)
+0094: 5303              SW   r1, 3(r4)
+0095: 2200 323c         LI   r1, C_YELLOW
+0097: 5304              SW   r1, 4(r4)
+                        ; Blinky (Ghost 0): (7, 5) outside house, Red, scatter (14, 1)
+0098: 2801 3808         LI   r4, GH0_BASE
+009a: 1207              ADDI r1, r0, 7
+009b: 5300              SW   r1, 0(r4)
+009c: 1205              ADDI r1, r0, 5
+009d: 5301              SW   r1, 1(r4)
+009e: 1203              ADDI r1, r0, 3
+009f: 5302              SW   r1, 2(r4)
+00a0: 5103              SW   r0, 3(r4)
+00a1: 2200 3230         LI   r1, C_RED
+00a3: 5304              SW   r1, 4(r4)
+00a4: 120e              ADDI r1, r0, 14
+00a5: 5305              SW   r1, 5(r4)
+00a6: 1201              ADDI r1, r0, 1
+00a7: 5306              SW   r1, 6(r4)
+                        ; Pinky (Ghost 1): (7, 7) in house, Pink, scatter (1, 1)
+00a8: 2801 3810         LI   r4, GH1_BASE
+00aa: 1207              ADDI r1, r0, 7
+00ab: 5300              SW   r1, 0(r4)
+00ac: 5301              SW   r1, 1(r4)
+00ad: 5102              SW   r0, 2(r4)
+00ae: 5103              SW   r0, 3(r4)
+00af: 2200 3233         LI   r1, C_PINK
+00b1: 5304              SW   r1, 4(r4)
+00b2: 1201              ADDI r1, r0, 1
+00b3: 5305              SW   r1, 5(r4)
+00b4: 5306              SW   r1, 6(r4)
+                        ; Inky (Ghost 2): (8, 7) in house, Cyan, scatter (14, 14)
+00b5: 2801 3818         LI   r4, GH2_BASE
+00b7: 1208              ADDI r1, r0, 8
+00b8: 5300              SW   r1, 0(r4)
+00b9: 1207              ADDI r1, r0, 7
+00ba: 5301              SW   r1, 1(r4)
+00bb: 5102              SW   r0, 2(r4)
+00bc: 5103              SW   r0, 3(r4)
+00bd: 2200 320f         LI   r1, C_CYAN
+00bf: 5304              SW   r1, 4(r4)
+00c0: 120e              ADDI r1, r0, 14
+00c1: 5305              SW   r1, 5(r4)
+00c2: 5306              SW   r1, 6(r4)
+                        ; Clyde (Ghost 3): (6, 7) in house, Orange, scatter (1, 14)
+00c3: 2801 3820         LI   r4, GH3_BASE
+00c5: 1206              ADDI r1, r0, 6
+00c6: 5300              SW   r1, 0(r4)
+00c7: 1207              ADDI r1, r0, 7
+00c8: 5301              SW   r1, 1(r4)
+00c9: 1201              ADDI r1, r0, 1
+00ca: 5302              SW   r1, 2(r4)
+00cb: 5103              SW   r0, 3(r4)
+00cc: 2200 3238         LI   r1, C_ORANGE
+00ce: 5304              SW   r1, 4(r4)
+00cf: 1201              ADDI r1, r0, 1
+00d0: 5305              SW   r1, 5(r4)
+00d1: 120e              ADDI r1, r0, 14
+00d2: 5306              SW   r1, 6(r4)
+00d3: 81c0              RET
+                
+                ; poll_keys: drain Keyboard FIFO completely -> update Pac-Man buffered next_dir
+                poll_keys:
+00d4: 0400              CLR  r2
+00d5: 4381      pk_drn: LW   r1, KEY(r6)
+00d6: 0041              CMP  r1, r0
+00d7: 6202              BEQ  pk_chk
+00d8: 0440              MOV  r2, r1
+00d9: 71fb              J    pk_drn
+00da: 0081      pk_chk: CMP  r2, r0
+00db: 6215              BEQ  pk_ret
+00dc: c49f              ANDI r2, r2, 31
+00dd: 2601 3600         LI   r3, PAC_BASE
+00df: 10a9              CMPI r2, 23             ; 'w'/'W' -> Up (0)
+00e0: 6402              BNE  pk_r
+00e1: 50c3              SW   r0, 3(r3)
+00e2: 81c0              RET
+00e3: 10bc      pk_r:   CMPI r2, 4              ; 'd'/'D' -> Right (1)
+00e4: 6403              BNE  pk_d
+00e5: 1201              ADDI r1, r0, 1
+00e6: 52c3              SW   r1, 3(r3)
+00e7: 81c0              RET
+00e8: 10ad      pk_d:   CMPI r2, 19             ; 's'/'S' -> Down (2)
+00e9: 6403              BNE  pk_l
+00ea: 1202              ADDI r1, r0, 2
+00eb: 52c3              SW   r1, 3(r3)
+00ec: 81c0              RET
+00ed: 10bf      pk_l:   CMPI r2, 1              ; 'a'/'A' -> Left (3)
+00ee: 6402              BNE  pk_ret
+00ef: 1203              ADDI r1, r0, 3
+00f0: 52c3              SW   r1, 3(r3)
+00f1: 81c0      pk_ret: RET
+                
+                ; show_hud: display (SCORE_BCD << 8) | LIVES on 4x Hex Digit Displays (0xFF02)
+                show_hud:
+00f2: 2801 3840         LI   r4, ST_BASE
+00f4: 4308              LW   r1, S_BCD(r4)
+00f5: 9248              SLLI r1, r1, 8
+00f6: 4501              LW   r2, S_LIVES(r4)
+00f7: 0253              OR   r1, r1, r2
+00f8: 5382              SW   r1, SCORE_IO(r6)
+00f9: 81c0              RET
+                
+                ; add_points: add r1 to S_SCORE, and add r2 (points/10) to 2-digit decimal S_BCD (00..99)
+                add_points:
+00fa: 2801 3840         LI   r4, ST_BASE
+00fc: 4700              LW   r3, S_SCORE(r4)
+00fd: 06c8              ADD  r3, r3, r1
+00fe: 5700              SW   r3, S_SCORE(r4)
+00ff: 4708              LW   r3, S_BCD(r4)
+0100: 0081      ap_l:   CMP  r2, r0
+0101: 620b              BEQ  ap_done
+0102: 16c1              INC  r3
+0103: cacf              ANDI r5, r3, 15
+0104: 1176              CMPI r5, 10
+0105: 6405              BNE  ap_ok
+0106: 16c6              ADDI r3, r3, 6
+0107: aac4              SRLI r5, r3, 4
+0108: 1176              CMPI r5, 10
+0109: 6401              BNE  ap_ok
+010a: 0600              CLR  r3
+010b: 14bf      ap_ok:  DEC  r2
+010c: 71f3              J    ap_l
+                ap_done:
+010d: 5708              SW   r3, S_BCD(r4)
+010e: 71e3              J    show_hud
+                
+                ; =====================================================================================
+                ; PAC-MAN MOVEMENT, PELLETS & COLLISIONS
+                ; =====================================================================================
+                check_collisions:
+010f: 2801 3840         LI   r4, ST_BASE
+0111: 5f0e              SW   r7, S_RET1(r4)
+0112: 5109              SW   r0, S_GIDX(r4)
+0113: 2801 3840 cc_l:   LI   r4, ST_BASE
+0115: 4309              LW   r1, S_GIDX(r4)
+0116: 9243              SLLI r1, r1, 3
+0117: 2401 3408         LI   r2, GH0_BASE
+0119: 0488              ADD  r2, r2, r1
+011a: 5510              SW   r2, S_CURB(r4)
+011b: 2601 3600         LI   r3, PAC_BASE
+011d: 4280              LW   r1, 0(r2)
+011e: 4ac0              LW   r5, 0(r3)
+011f: 0069              CMP  r1, r5
+0120: 6452              BNE  cc_nx
+0121: 4281              LW   r1, 1(r2)
+0122: 4ac1              LW   r5, 1(r3)
+0123: 0069              CMP  r1, r5
+0124: 644e              BNE  cc_nx
+0125: 4283              LW   r1, 3(r2)
+0126: 107e              CMPI r1, 2
+0127: 624b              BEQ  cc_nx
+0128: 107f              CMPI r1, 1
+0129: 6420              BNE  cc_die
+                        ; Eat frightened ghost (combo 200 -> 400 -> 800 -> 1600)
+012a: 1202              ADDI r1, r0, 2
+012b: 5283              SW   r1, 3(r2)
+012c: 4305              LW   r1, S_COMBO(r4)
+012d: 9641              SLLI r3, r1, 1
+012e: 2a06 3a40         LI   r5, 1600
+0130: 00e9              CMP  r3, r5
+0131: 6a02              BGT  cc_cap
+0132: 5705              SW   r3, S_COMBO(r4)
+0133: 7001              J    cc_pts
+0134: 5b05      cc_cap: SW   r5, S_COMBO(r4)
+0135: 1414      cc_pts: ADDI r2, r0, 20
+0136: 2a00 3ac8         LI   r5, 200
+0138: 0069              CMP  r1, r5
+0139: 620e              BEQ  cc_add
+013a: 2400 3428         LI   r2, 40
+013c: 2a01 3a90         LI   r5, 400
+013e: 0069              CMP  r1, r5
+013f: 6208              BEQ  cc_add
+0140: 2400 3450         LI   r2, 80
+0142: 2a03 3a20         LI   r5, 800
+0144: 0069              CMP  r1, r5
+0145: 6202              BEQ  cc_add
+0146: 2400 343c         LI   r2, 60
+0148: 7fb1      cc_add: CALL add_points
+0149: 7029              J    cc_nx
+014a: 7e65      cc_die: CALL erase_all_ents
+014b: 2801 3840         LI   r4, ST_BASE
+014d: 4301              LW   r1, S_LIVES(r4)
+014e: 127f              DEC  r1
+014f: 5301              SW   r1, S_LIVES(r4)
+0150: 7fa1              CALL show_hud
+0151: 2801 3840         LI   r4, ST_BASE
+0153: 4301              LW   r1, S_LIVES(r4)
+0154: 0041              CMP  r1, r0
+0155: 6412              BNE  cc_resp
+0156: 2200 320a         LI   r1, 10
+0158: 5383              SW   r1, TTY(r6)
+0159: 2200 324f         LI   r1, 'O'
+015b: 5383              SW   r1, TTY(r6)
+015c: 2200 3256         LI   r1, 'V'
+015e: 5383              SW   r1, TTY(r6)
+015f: 2200 3245         LI   r1, 'E'
+0161: 5383              SW   r1, TTY(r6)
+0162: 2200 3252         LI   r1, 'R'
+0164: 5383              SW   r1, TTY(r6)
+0165: 2200 321f         LI   r1, new_game
+0167: 8040              JR   r1
+                cc_resp:
+0168: 5104              SW   r0, S_FRIGHT(r4)
+0169: 2e01 3e6e         LI   r7, cc_r2
+016b: 2200 328c         LI   r1, reset_entities
+016d: 8040              JR   r1
+016e: 7e0d      cc_r2:  CALL draw_all_ents
+016f: 2801 3840         LI   r4, ST_BASE
+0171: 4f0e              LW   r7, S_RET1(r4)
+0172: 81c0              RET
+0173: 2801 3840 cc_nx:  LI   r4, ST_BASE
+0175: 4309              LW   r1, S_GIDX(r4)
+0176: 1241              INC  r1
+0177: 5309              SW   r1, S_GIDX(r4)
+0178: 107c              CMPI r1, 4
+0179: 6799              BLT  cc_l
+017a: 4f0e              LW   r7, S_RET1(r4)
+017b: 81c0              RET
+                
+                draw_all_ents:
+017c: 2801 3840         LI   r4, ST_BASE
+017e: 5f10              SW   r7, S_CURB(r4)
+017f: 2801 3800         LI   r4, PAC_BASE
+0181: 4300              LW   r1, 0(r4)
+0182: 4501              LW   r2, 1(r4)
+0183: 4704              LW   r3, 4(r4)
+0184: 0a00              CLR  r5
+0185: 2e01 3e8a         LI   r7, dae_p2
+0187: 2802 38aa         LI   r4, draw_sprite
+0189: 8100              JR   r4
+018a: 2801 3840 dae_p2: LI   r4, ST_BASE
+018c: 5109              SW   r0, S_GIDX(r4)
+018d: 2801 3840 dae_l:  LI   r4, ST_BASE
+018f: 4309              LW   r1, S_GIDX(r4)
+0190: 9243              SLLI r1, r1, 3
+0191: 2401 3408         LI   r2, GH0_BASE
+0193: 0488              ADD  r2, r2, r1
+0194: 4280              LW   r1, 0(r2)
+0195: 4683              LW   r3, 3(r2)
+0196: 4884              LW   r4, 4(r2)
+0197: 4481              LW   r2, 1(r2)
+0198: 1a01              ADDI r5, r0, 1
+0199: 10ff              CMPI r3, 1
+019a: 6403              BNE  dae_e
+019b: 2800 3803         LI   r4, C_BLUE
+019d: 7003              J    dae_d
+019e: 10fe      dae_e:  CMPI r3, 2
+019f: 6401              BNE  dae_d
+01a0: 1a02              ADDI r5, r0, 2
+01a1: 0700      dae_d:  MOV  r3, r4
+01a2: 2e01 3ea7         LI   r7, dae_n2
+01a4: 2802 38aa         LI   r4, draw_sprite
+01a6: 8100              JR   r4
+01a7: 2801 3840 dae_n2: LI   r4, ST_BASE
+01a9: 4309              LW   r1, S_GIDX(r4)
+01aa: 1241              INC  r1
+01ab: 5309              SW   r1, S_GIDX(r4)
+01ac: 107c              CMPI r1, 4
+01ad: 67df              BLT  dae_l
+01ae: 4f10              LW   r7, S_CURB(r4)
+01af: 81c0              RET
+                
+                erase_all_ents:
+01b0: 2801 3840         LI   r4, ST_BASE
+01b2: 5f10              SW   r7, S_CURB(r4)
+01b3: 2a01 3a00         LI   r5, PAC_BASE
+01b5: 4340              LW   r1, 0(r5)
+01b6: 4541              LW   r2, 1(r5)
+01b7: 7ea5              CALL erase_and_restore_tile
+01b8: 2801 3840         LI   r4, ST_BASE
+01ba: 5109              SW   r0, S_GIDX(r4)
+01bb: 2801 3840 eae_l:  LI   r4, ST_BASE
+01bd: 4309              LW   r1, S_GIDX(r4)
+01be: 9243              SLLI r1, r1, 3
+01bf: 2401 3408         LI   r2, GH0_BASE
+01c1: 0488              ADD  r2, r2, r1
+01c2: 4280              LW   r1, 0(r2)
+01c3: 4481              LW   r2, 1(r2)
+01c4: 7e98              CALL erase_and_restore_tile
+01c5: 2801 3840         LI   r4, ST_BASE
+01c7: 4309              LW   r1, S_GIDX(r4)
+01c8: 1241              INC  r1
+01c9: 5309              SW   r1, S_GIDX(r4)
+01ca: 107c              CMPI r1, 4
+01cb: 67ef              BLT  eae_l
+01cc: 4f10              LW   r7, S_CURB(r4)
+01cd: 81c0              RET
+                
+                step_pacman:
+01ce: 2801 3840         LI   r4, ST_BASE
+01d0: 5f0e              SW   r7, S_RET1(r4)
+01d1: 2a01 3a00         LI   r5, PAC_BASE
+01d3: 4340              LW   r1, 0(r5)
+01d4: 4541              LW   r2, 1(r5)
+01d5: 7e87              CALL erase_and_restore_tile
+01d6: 2a01 3a00         LI   r5, PAC_BASE
+01d8: 4340              LW   r1, 0(r5)
+01d9: 4541              LW   r2, 1(r5)
+01da: 4743              LW   r3, 3(r5)          ; try buffered next_dir first
+01db: 7e5a              CALL step_dir
+01dc: 7e69              CALL get_tile
+01dd: 10ff              CMPI r3, 1
+01de: 6207              BEQ  sp_trycur
+01df: 10fc              CMPI r3, 4
+01e0: 6205              BEQ  sp_trycur
+01e1: 2a01 3a00         LI   r5, PAC_BASE
+01e3: 4743              LW   r3, 3(r5)
+01e4: 5742              SW   r3, 2(r5)
+01e5: 700b              J    sp_move
+                sp_trycur:
+01e6: 2a01 3a00         LI   r5, PAC_BASE
+01e8: 4340              LW   r1, 0(r5)
+01e9: 4541              LW   r2, 1(r5)
+01ea: 4742              LW   r3, 2(r5)
+01eb: 7e4a              CALL step_dir
+01ec: 7e59              CALL get_tile
+01ed: 10ff              CMPI r3, 1
+01ee: 623c              BEQ  sp_stay
+01ef: 10fc              CMPI r3, 4
+01f0: 623a              BEQ  sp_stay
+                sp_move:
+01f1: 2a01 3a00         LI   r5, PAC_BASE
+01f3: 5340              SW   r1, 0(r5)
+01f4: 5541              SW   r2, 1(r5)
+01f5: 9884              SLLI r4, r2, 4
+01f6: 090b              OR   r4, r4, r1
+01f7: 4700              LW   r3, 0(r4)
+01f8: 10fe              CMPI r3, 2              ; pellet (+10)
+01f9: 640d              BNE  sp_pow
+01fa: 5100              SW   r0, 0(r4)
+01fb: 2801 3840         LI   r4, ST_BASE
+01fd: 4302              LW   r1, S_PELLETS(r4)
+01fe: 127f              DEC  r1
+01ff: 5302              SW   r1, S_PELLETS(r4)
+0200: 120a              ADDI r1, r0, 10
+0201: 1401              ADDI r2, r0, 1
+0202: 2e02 3e2b         LI   r7, sp_stay
+0204: 2800 38fa         LI   r4, add_points
+0206: 8100              JR   r4
+0207: 10fd      sp_pow: CMPI r3, 3              ; power pellet (+50 + frightened mode)
+0208: 6422              BNE  sp_stay
+0209: 5100              SW   r0, 0(r4)
+020a: 2801 3840         LI   r4, ST_BASE
+020c: 4302              LW   r1, S_PELLETS(r4)
+020d: 127f              DEC  r1
+020e: 5302              SW   r1, S_PELLETS(r4)
+020f: 1218              ADDI r1, r0, 24
+0210: 5304              SW   r1, S_FRIGHT(r4)
+0211: 2200 32c8         LI   r1, 200
+0213: 5305              SW   r1, S_COMBO(r4)
+0214: 2401 3408         LI   r2, GH0_BASE
+0216: 1604              ADDI r3, r0, 4
+0217: 4283      sp_fr:  LW   r1, 3(r2)
+0218: 107e              CMPI r1, 2
+0219: 6206              BEQ  sp_fnx
+021a: 1201              ADDI r1, r0, 1
+021b: 5283              SW   r1, 3(r2)
+021c: 4282              LW   r1, 2(r2)
+021d: 1a02              ADDI r5, r0, 2
+021e: 026c              XOR  r1, r1, r5
+021f: 5282              SW   r1, 2(r2)
+0220: 1488      sp_fnx: ADDI r2, r2, 8
+0221: 16ff              DEC  r3
+0222: 65f4              BNE  sp_fr
+0223: 2200 3232         LI   r1, 50
+0225: 1405              ADDI r2, r0, 5
+0226: 2e02 3e2b         LI   r7, sp_stay
+0228: 2800 38fa         LI   r4, add_points
+022a: 8100              JR   r4
+                sp_stay:
+022b: 2a01 3a00         LI   r5, PAC_BASE
+022d: 4340              LW   r1, 0(r5)
+022e: 4541              LW   r2, 1(r5)
+022f: 4744              LW   r3, 4(r5)
+0230: 0a00              CLR  r5
+0231: 7e78              CALL draw_sprite
+0232: 2801 3840         LI   r4, ST_BASE
+0234: 4f0e              LW   r7, S_RET1(r4)
+0235: 81c0              RET
+                
+                ; =====================================================================================
+                ; SHARED GRAPHICS & GRID PRIMITIVES (center of ROM -> reachable by both Pac-Man & Ghosts)
+                ; =====================================================================================
+                step_dir:
+0236: 00c1              CMPI r3, 0
+0237: 6402              BNE  sd_1
+0238: 14bf              DEC  r2
+0239: 81c0              RET
+023a: 10ff      sd_1:   CMPI r3, 1
+023b: 6403              BNE  sd_2
+023c: 1241              INC  r1
+023d: c24f              ANDI r1, r1, 15
+023e: 81c0              RET
+023f: 10fe      sd_2:   CMPI r3, 2
+0240: 6402              BNE  sd_3
+0241: 1481              INC  r2
+0242: 81c0              RET
+0243: 127f      sd_3:   DEC  r1
+0244: c24f              ANDI r1, r1, 15
+0245: 81c0              RET
+                
+                get_tile:
+0246: 9884              SLLI r4, r2, 4
+0247: 090b              OR   r4, r4, r1
+0248: 4700              LW   r3, 0(r4)
+0249: 81c0              RET
+                
+                fill_rect:
+024a: 2801 3840         LI   r4, ST_BASE
+024c: 4512              LW   r2, S_TMP2(r4)
+024d: 4b14              LW   r5, S_TMP4(r4)
+024e: 5585      fr_y:   SW   r2, VID_Y(r6)
+024f: 4311              LW   r1, S_TMP1(r4)
+0250: 4713              LW   r3, S_TMP3(r4)
+0251: 4915              LW   r4, S_TMP5(r4)
+0252: 5384      fr_x:   SW   r1, VID_X(r6)
+0253: 5986              SW   r4, VID_PLOT(r6)
+0254: 1241              INC  r1
+0255: 16ff              DEC  r3
+0256: 65fb              BNE  fr_x
+0257: 2801 3840         LI   r4, ST_BASE
+0259: 1481              INC  r2
+025a: 1b7f              DEC  r5
+025b: 65f2              BNE  fr_y
+025c: 81c0              RET
+                
+                erase_and_restore_tile:
+025d: 2801 3840         LI   r4, ST_BASE
+025f: 5f0f              SW   r7, S_RET2(r4)
+0260: 9643              SLLI r3, r1, 3
+0261: 1ac1              ADDI r5, r3, 1
+0262: 5b11              SW   r5, S_TMP1(r4)
+0263: 9a83              SLLI r5, r2, 3
+0264: 1b41              INC  r5
+0265: 5b12              SW   r5, S_TMP2(r4)
+0266: 1a06              ADDI r5, r0, 6
+0267: 5b13              SW   r5, S_TMP3(r4)
+0268: 5b14              SW   r5, S_TMP4(r4)
+0269: 5115              SW   r0, S_TMP5(r4)
+026a: 7fdf              CALL fill_rect
+026b: 2801 3840         LI   r4, ST_BASE
+026d: 4311              LW   r1, S_TMP1(r4)
+026e: 127f              DEC  r1
+026f: a243              SRLI r1, r1, 3
+0270: 4512              LW   r2, S_TMP2(r4)
+0271: 14bf              DEC  r2
+0272: a483              SRLI r2, r2, 3
+0273: 7fd2              CALL get_tile
+0274: 2801 3840         LI   r4, ST_BASE
+0276: 10fe              CMPI r3, 2
+0277: 640e              BNE  ert_3
+0278: 9243              SLLI r1, r1, 3
+0279: 1243              ADDI r1, r1, 3
+027a: 5311              SW   r1, S_TMP1(r4)
+027b: 9483              SLLI r2, r2, 3
+027c: 1483              ADDI r2, r2, 3
+027d: 5512              SW   r2, S_TMP2(r4)
+027e: 1202              ADDI r1, r0, 2
+027f: 5313              SW   r1, S_TMP3(r4)
+0280: 5314              SW   r1, S_TMP4(r4)
+0281: 2200 323e         LI   r1, C_PELLET
+0283: 5315              SW   r1, S_TMP5(r4)
+0284: 7fc5              CALL fill_rect
+0285: 7020              J    ert_done
+0286: 10fd      ert_3:  CMPI r3, 3
+0287: 640e              BNE  ert_4
+0288: 9243              SLLI r1, r1, 3
+0289: 1242              ADDI r1, r1, 2
+028a: 5311              SW   r1, S_TMP1(r4)
+028b: 9483              SLLI r2, r2, 3
+028c: 1482              ADDI r2, r2, 2
+028d: 5512              SW   r2, S_TMP2(r4)
+028e: 1204              ADDI r1, r0, 4
+028f: 5313              SW   r1, S_TMP3(r4)
+0290: 5314              SW   r1, S_TMP4(r4)
+0291: 2200 323f         LI   r1, C_WHITE
+0293: 5315              SW   r1, S_TMP5(r4)
+0294: 7fb5              CALL fill_rect
+0295: 7010              J    ert_done
+0296: 10fc      ert_4:  CMPI r3, 4
+0297: 640e              BNE  ert_done
+0298: 9243              SLLI r1, r1, 3
+0299: 1241              INC  r1
+029a: 5311              SW   r1, S_TMP1(r4)
+029b: 9483              SLLI r2, r2, 3
+029c: 1483              ADDI r2, r2, 3
+029d: 5512              SW   r2, S_TMP2(r4)
+029e: 1206              ADDI r1, r0, 6
+029f: 5313              SW   r1, S_TMP3(r4)
+02a0: 1201              ADDI r1, r0, 1
+02a1: 5314              SW   r1, S_TMP4(r4)
+02a2: 2200 3233         LI   r1, C_PINK
+02a4: 5315              SW   r1, S_TMP5(r4)
+02a5: 7fa4              CALL fill_rect
+                ert_done:
+02a6: 2801 3840         LI   r4, ST_BASE
+02a8: 4f0f              LW   r7, S_RET2(r4)
+02a9: 81c0              RET
+                
+                draw_sprite:
+02aa: 2801 3840         LI   r4, ST_BASE
+02ac: 5f0f              SW   r7, S_RET2(r4)
+02ad: 9243              SLLI r1, r1, 3
+02ae: 1241              INC  r1
+02af: 5311              SW   r1, S_TMP1(r4)
+02b0: 9483              SLLI r2, r2, 3
+02b1: 1481              INC  r2
+02b2: 5512              SW   r2, S_TMP2(r4)
+02b3: 117e              CMPI r5, 2
+02b4: 6218              BEQ  ds_eyes
+02b5: 1206              ADDI r1, r0, 6
+02b6: 5313              SW   r1, S_TMP3(r4)
+02b7: 5314              SW   r1, S_TMP4(r4)
+02b8: 5715              SW   r3, S_TMP5(r4)
+02b9: 7f90              CALL fill_rect
+02ba: 2801 3840         LI   r4, ST_BASE
+02bc: 4311              LW   r1, S_TMP1(r4)
+02bd: 4512              LW   r2, S_TMP2(r4)
+02be: 5585              SW   r2, VID_Y(r6)
+02bf: 5384              SW   r1, VID_X(r6)
+02c0: 5186              SW   r0, VID_PLOT(r6)
+02c1: 1645              ADDI r3, r1, 5
+02c2: 5784              SW   r3, VID_X(r6)
+02c3: 5186              SW   r0, VID_PLOT(r6)
+02c4: 0141              CMPI r5, 0
+02c5: 6407              BNE  ds_eyes
+02c6: 1485              ADDI r2, r2, 5
+02c7: 5585              SW   r2, VID_Y(r6)
+02c8: 5384              SW   r1, VID_X(r6)
+02c9: 5186              SW   r0, VID_PLOT(r6)
+02ca: 5784              SW   r3, VID_X(r6)
+02cb: 5186              SW   r0, VID_PLOT(r6)
+02cc: 700e              J    ds_ret
+                ds_eyes:
+02cd: 2801 3840         LI   r4, ST_BASE
+02cf: 4311              LW   r1, S_TMP1(r4)
+02d0: 4512              LW   r2, S_TMP2(r4)
+02d1: 1482              ADDI r2, r2, 2
+02d2: 5585              SW   r2, VID_Y(r6)
+02d3: 2600 363f         LI   r3, C_WHITE
+02d5: 1241              INC  r1
+02d6: 5384              SW   r1, VID_X(r6)
+02d7: 5786              SW   r3, VID_PLOT(r6)
+02d8: 1243              ADDI r1, r1, 3
+02d9: 5384              SW   r1, VID_X(r6)
+02da: 5786              SW   r3, VID_PLOT(r6)
+02db: 2801 3840 ds_ret: LI   r4, ST_BASE
+02dd: 4f0f              LW   r7, S_RET2(r4)
+02de: 81c0              RET
+                
+                ; =====================================================================================
+                ; 4-GHOST AI (Blinky, Pinky, Inky, Clyde) + LFSR FRIGHTENED + EATEN RETURN
+                ; =====================================================================================
+                update_ghosts:
+02df: 2801 3840         LI   r4, ST_BASE
+02e1: 5109              SW   r0, S_GIDX(r4)
+                ug_loop:
+02e2: 2801 3840         LI   r4, ST_BASE
+02e4: 4309              LW   r1, S_GIDX(r4)
+02e5: 9243              SLLI r1, r1, 3
+02e6: 2401 3408         LI   r2, GH0_BASE
+02e8: 0488              ADD  r2, r2, r1
+02e9: 5510              SW   r2, S_CURB(r4)
+02ea: 4280              LW   r1, 0(r2)
+02eb: 4481              LW   r2, 1(r2)
+02ec: 7f70              CALL erase_and_restore_tile
+                
+02ed: 2801 3840         LI   r4, ST_BASE
+02ef: 4b10              LW   r5, S_CURB(r4)
+02f0: 4343              LW   r1, 3(r5)
+02f1: 107f              CMPI r1, 1
+02f2: 642c              BNE  ug_not_fr
+                        ; FRIGHTENED: hardware LFSR (0xFF08) pseudo-random legal non-reverse turn
+02f3: 4788              LW   r3, LFSR(r6)
+02f4: c6c3              ANDI r3, r3, 3
+02f5: 1204              ADDI r1, r0, 4
+02f6: 5314              SW   r1, S_TMP4(r4)
+02f7: 570c              SW   r3, S_BDIR(r4)
+02f8: 2801 3840 ug_frl: LI   r4, ST_BASE
+02fa: 4b10              LW   r5, S_CURB(r4)
+02fb: 470c              LW   r3, S_BDIR(r4)
+02fc: 4342              LW   r1, 2(r5)
+02fd: 1402              ADDI r2, r0, 2
+02fe: 0254              XOR  r1, r1, r2
+02ff: 00c9              CMP  r3, r1
+0300: 620f              BEQ  ug_frnx
+0301: 4340              LW   r1, 0(r5)
+0302: 4541              LW   r2, 1(r5)
+0303: 7e71              CALL g_step_dir
+0304: 7e80              CALL g_get_tile
+0305: 10ff              CMPI r3, 1
+0306: 6209              BEQ  ug_frnx
+0307: 10fc              CMPI r3, 4
+0308: 6403              BNE  ug_fr_ok
+0309: 4541              LW   r2, 1(r5)
+030a: 10b9              CMPI r2, 7
+030b: 6404              BNE  ug_frnx
+                ug_fr_ok:
+030c: 2801 3840         LI   r4, ST_BASE
+030e: 470c              LW   r3, S_BDIR(r4)
+030f: 70b6              J    ug_commit
+                ug_frnx:
+0310: 2801 3840         LI   r4, ST_BASE
+0312: 470c              LW   r3, S_BDIR(r4)
+0313: 16c1              INC  r3
+0314: c6c3              ANDI r3, r3, 3
+0315: 570c              SW   r3, S_BDIR(r4)
+0316: 4314              LW   r1, S_TMP4(r4)
+0317: 127f              DEC  r1
+0318: 5314              SW   r1, S_TMP4(r4)
+0319: 65de              BNE  ug_frl
+031a: 4b10              LW   r5, S_CURB(r4)
+031b: 4742              LW   r3, 2(r5)
+031c: 1202              ADDI r1, r0, 2
+031d: 06cc              XOR  r3, r3, r1
+031e: 70a7              J    ug_commit
+                
+                ug_not_fr:
+031f: 107e              CMPI r1, 2              ; Eaten -> return to ghost house (7, 7)
+0320: 6404              BNE  ug_norm
+0321: 1207              ADDI r1, r0, 7
+0322: 530a              SW   r1, S_TX(r4)
+0323: 530b              SW   r1, S_TY(r4)
+0324: 7064              J    ug_seek
+                
+                ug_norm:
+0325: 4541              LW   r2, 1(r5)
+0326: 10b9              CMPI r2, 7
+0327: 640a              BNE  ug_mode
+0328: 4340              LW   r1, 0(r5)
+0329: 107a              CMPI r1, 6
+032a: 6607              BLT  ug_mode
+032b: 1077              CMPI r1, 9
+032c: 6a05              BGT  ug_mode
+032d: 1207              ADDI r1, r0, 7
+032e: 530a              SW   r1, S_TX(r4)
+032f: 1205              ADDI r1, r0, 5
+0330: 530b              SW   r1, S_TY(r4)
+0331: 7057              J    ug_seek
+                
+                ug_mode:
+0332: 4303              LW   r1, S_MODE(r4)
+0333: 106c              CMPI r1, 20
+0334: 6805              BGE  ug_chase
+                ug_scat:
+0335: 4345              LW   r1, 5(r5)
+0336: 4546              LW   r2, 6(r5)
+0337: 530a              SW   r1, S_TX(r4)
+0338: 550b              SW   r2, S_TY(r4)
+0339: 704f              J    ug_seek
+                
+                ug_chase:
+033a: 4709              LW   r3, S_GIDX(r4)
+033b: 2a01 3a00         LI   r5, PAC_BASE
+033d: 4340              LW   r1, 0(r5)
+033e: 4541              LW   r2, 1(r5)
+033f: 00c1              CMPI r3, 0              ; Blinky: direct chase
+0340: 6403              BNE  ug_pinky
+0341: 530a              SW   r1, S_TX(r4)
+0342: 550b              SW   r2, S_TY(r4)
+0343: 7045              J    ug_seek
+                
+                ug_pinky:
+0344: 10ff              CMPI r3, 1              ; Pinky: 4 tiles ahead
+0345: 640a              BNE  ug_inky
+0346: 4742              LW   r3, 2(r5)
+0347: 7e2d              CALL g_step_dir
+0348: 7e2c              CALL g_step_dir
+0349: 7e2b              CALL g_step_dir
+034a: 7e2a              CALL g_step_dir
+034b: 2801 3840         LI   r4, ST_BASE
+034d: 530a              SW   r1, S_TX(r4)
+034e: 550b              SW   r2, S_TY(r4)
+034f: 7039              J    ug_seek
+                
+                ug_inky:
+0350: 10fe              CMPI r3, 2              ; Inky: Blinky-reflected flank
+0351: 6410              BNE  ug_clyde
+0352: 4742              LW   r3, 2(r5)
+0353: 7e21              CALL g_step_dir
+0354: 7e20              CALL g_step_dir
+0355: 9241              SLLI r1, r1, 1
+0356: 9481              SLLI r2, r2, 1
+0357: 2a01 3a08         LI   r5, GH0_BASE
+0359: 4740              LW   r3, 0(r5)
+035a: 0259              SUB  r1, r1, r3
+035b: 4741              LW   r3, 1(r5)
+035c: 0499              SUB  r2, r2, r3
+035d: 2801 3840         LI   r4, ST_BASE
+035f: 530a              SW   r1, S_TX(r4)
+0360: 550b              SW   r2, S_TY(r4)
+0361: 7027              J    ug_seek
+                
+                ug_clyde:
+                        ; Clyde: chase if Manhattan dist > 6, else scatter corner
+0362: 4b10              LW   r5, S_CURB(r4)
+0363: 4740              LW   r3, 0(r5)
+0364: 06c9              SUB  r3, r3, r1
+0365: 00c1              CMP  r3, r0
+0366: 6801              BGE  cy_ax
+0367: 0619              NEG  r3, r3
+0368: 4b41      cy_ax:  LW   r5, 1(r5)
+0369: 0b51              SUB  r5, r5, r2
+036a: 0141              CMP  r5, r0
+036b: 6801              BGE  cy_ay
+036c: 0a29              NEG  r5, r5
+036d: 06e8      cy_ay:  ADD  r3, r3, r5
+036e: 10fa              CMPI r3, 6
+036f: 6a02              BGT  cy_ch
+0370: 4b10              LW   r5, S_CURB(r4)
+0371: 71c3              J    ug_scat
+0372: 530a      cy_ch:  SW   r1, S_TX(r4)
+0373: 550b              SW   r2, S_TY(r4)
+                
+                
+0374: 7014              J    ug_seek
+                g_step_dir:
+0375: 00c1              CMPI r3, 0
+0376: 6402              BNE  gsd_1
+0377: 14bf              DEC  r2
+0378: 81c0              RET
+0379: 10ff      gsd_1:  CMPI r3, 1
+037a: 6403              BNE  gsd_2
+037b: 1241              INC  r1
+037c: c24f              ANDI r1, r1, 15
+037d: 81c0              RET
+037e: 10fe      gsd_2:  CMPI r3, 2
+037f: 6402              BNE  gsd_3
+0380: 1481              INC  r2
+0381: 81c0              RET
+0382: 127f      gsd_3:  DEC  r1
+0383: c24f              ANDI r1, r1, 15
+0384: 81c0              RET
+                g_get_tile:
+0385: 9884              SLLI r4, r2, 4
+0386: 090b              OR   r4, r4, r1
+0387: 4700              LW   r3, 0(r4)
+0388: 81c0              RET
+                
+                ug_seek:
+0389: 2801 3840         LI   r4, ST_BASE
+038b: 220f 32ff         LI   r1, 0x0FFF
+038d: 530d              SW   r1, S_BDIST(r4)
+038e: 4b10              LW   r5, S_CURB(r4)
+038f: 4342              LW   r1, 2(r5)
+0390: 1402              ADDI r2, r0, 2
+0391: 0254              XOR  r1, r1, r2
+0392: 530c              SW   r1, S_BDIR(r4)
+0393: 5114              SW   r0, S_TMP4(r4)
+0394: 2801 3840 us_l:   LI   r4, ST_BASE
+0396: 4b10              LW   r5, S_CURB(r4)
+0397: 4714              LW   r3, S_TMP4(r4)
+0398: 4342              LW   r1, 2(r5)
+0399: 1402              ADDI r2, r0, 2
+039a: 0254              XOR  r1, r1, r2
+039b: 00c9              CMP  r3, r1
+039c: 6221              BEQ  us_nx
+039d: 4340              LW   r1, 0(r5)
+039e: 4541              LW   r2, 1(r5)
+039f: 7fd5              CALL g_step_dir
+03a0: 7fe4              CALL g_get_tile
+03a1: 10ff              CMPI r3, 1
+03a2: 621b              BEQ  us_nx
+03a3: 10fc              CMPI r3, 4
+03a4: 6406              BNE  us_dist
+03a5: 4943              LW   r4, 3(r5)
+03a6: 113e              CMPI r4, 2
+03a7: 6203              BEQ  us_dist
+03a8: 4941              LW   r4, 1(r5)
+03a9: 1139              CMPI r4, 7
+03aa: 6413              BNE  us_nx
+                us_dist:
+03ab: 2801 3840         LI   r4, ST_BASE
+03ad: 470a              LW   r3, S_TX(r4)
+03ae: 0659              SUB  r3, r1, r3
+03af: 00c1              CMP  r3, r0
+03b0: 6801              BGE  us_ax
+03b1: 0619              NEG  r3, r3
+03b2: 4b0b      us_ax:  LW   r5, S_TY(r4)
+03b3: 0aa9              SUB  r5, r2, r5
+03b4: 0141              CMP  r5, r0
+03b5: 6801              BGE  us_ay
+03b6: 0a29              NEG  r5, r5
+03b7: 06e8      us_ay:  ADD  r3, r3, r5
+03b8: 4b0d              LW   r5, S_BDIST(r4)
+03b9: 00e9              CMP  r3, r5
+03ba: 6803              BGE  us_nx
+03bb: 570d              SW   r3, S_BDIST(r4)
+03bc: 4714              LW   r3, S_TMP4(r4)
+03bd: 570c              SW   r3, S_BDIR(r4)
+03be: 2801 3840 us_nx:  LI   r4, ST_BASE
+03c0: 4314              LW   r1, S_TMP4(r4)
+03c1: 1241              INC  r1
+03c2: 5314              SW   r1, S_TMP4(r4)
+03c3: 107c              CMPI r1, 4
+03c4: 67cf              BLT  us_l
+03c5: 470c              LW   r3, S_BDIR(r4)
+                
+                ug_commit:
+03c6: 2801 3840         LI   r4, ST_BASE
+03c8: 4b10              LW   r5, S_CURB(r4)
+03c9: 5742              SW   r3, 2(r5)
+03ca: 4340              LW   r1, 0(r5)
+03cb: 4541              LW   r2, 1(r5)
+03cc: 7fa8              CALL g_step_dir
+03cd: 5340              SW   r1, 0(r5)
+03ce: 5541              SW   r2, 1(r5)
+03cf: 4743              LW   r3, 3(r5)
+03d0: 10fe              CMPI r3, 2
+03d1: 6406              BNE  ug_draw
+03d2: 1079              CMPI r1, 7
+03d3: 6404              BNE  ug_draw
+03d4: 10b9              CMPI r2, 7
+03d5: 6402              BNE  ug_draw
+03d6: 5143              SW   r0, 3(r5)
+03d7: 0600              CLR  r3
+                ug_draw:
+03d8: 4944              LW   r4, 4(r5)
+03d9: 1a01              ADDI r5, r0, 1
+03da: 10ff              CMPI r3, 1
+03db: 6403              BNE  ug_d2
+03dc: 2800 3803         LI   r4, C_BLUE
+03de: 7003              J    ug_dgo
+03df: 10fe      ug_d2:  CMPI r3, 2
+03e0: 6401              BNE  ug_dgo
+03e1: 1a02              ADDI r5, r0, 2
+03e2: 0700      ug_dgo: MOV  r3, r4
+03e3: 2e03 3ee8         LI   r7, ug_after_ds
+03e5: 2802 38aa         LI   r4, draw_sprite
+03e7: 8100              JR   r4
+                ug_after_ds:
+03e8: 2801 3840         LI   r4, ST_BASE
+03ea: 4309              LW   r1, S_GIDX(r4)
+03eb: 1241              INC  r1
+03ec: 5309              SW   r1, S_GIDX(r4)
+03ed: 107c              CMPI r1, 4
+03ee: 6803              BGE  ug_done
+03ef: 2202 32e2         LI   r1, ug_loop
+03f1: 8040              JR   r1
+                ug_done:
+03f2: 2200 3287         LI   r1, after_ghosts
+03f4: 8040              JR   r1
+                
+                ; =====================================================================================
+                ; MAZE INITIALIZATION & ONE-TIME RENDER (1-cycle VID_RST + neon blue walls + pellets)
+                ; =====================================================================================
+                init_maze:
+03f5: 5187              SW   r0, VID_RST(r6)    ; 1-cycle clear of all 16,384 pixels!
+03f6: 1400              ADDI r2, r0, 0
+03f7: 22ff 32ff         LI   r1, 0xFFFF
+03f9: 7e7d              CALL fill_row
+03fa: 1401              ADDI r2, r0, 1
+03fb: 2281 3281         LI   r1, 0x8181
+03fd: 7e79              CALL fill_row
+03fe: 1402              ADDI r2, r0, 2
+03ff: 22b5 32ad         LI   r1, 0xB5AD
+0401: 7e75              CALL fill_row
+0402: 1403              ADDI r2, r0, 3
+0403: 2280 3201         LI   r1, 0x8001
+0405: 7e71              CALL fill_row
+0406: 1404              ADDI r2, r0, 4
+0407: 22b7 32ed         LI   r1, 0xB7ED
+0409: 7e6d              CALL fill_row
+040a: 1405              ADDI r2, r0, 5
+040b: 2280 3201         LI   r1, 0x8001
+040d: 7e69              CALL fill_row
+040e: 1406              ADDI r2, r0, 6
+040f: 22f6 326f         LI   r1, 0xF66F
+0411: 7e65              CALL fill_row
+0412: 1407              ADDI r2, r0, 7
+0413: 2204 3220         LI   r1, 0x0420
+0415: 7e61              CALL fill_row
+0416: 1408              ADDI r2, r0, 8
+0417: 22f7 32ef         LI   r1, 0xF7EF
+0419: 7e5d              CALL fill_row
+041a: 1409              ADDI r2, r0, 9
+041b: 2280 3201         LI   r1, 0x8001
+041d: 7e59              CALL fill_row
+041e: 140a              ADDI r2, r0, 10
+041f: 22b7 32ed         LI   r1, 0xB7ED
+0421: 7e55              CALL fill_row
+0422: 140b              ADDI r2, r0, 11
+0423: 2290 3209         LI   r1, 0x9009
+0425: 7e51              CALL fill_row
+0426: 140c              ADDI r2, r0, 12
+0427: 2285 32a1         LI   r1, 0x85A1
+0429: 7e4d              CALL fill_row
+042a: 140d              ADDI r2, r0, 13
+042b: 22b5 32ad         LI   r1, 0xB5AD
+042d: 7e49              CALL fill_row
+042e: 140e              ADDI r2, r0, 14
+042f: 2280 3201         LI   r1, 0x8001
+0431: 7e45              CALL fill_row
+0432: 140f              ADDI r2, r0, 15
+0433: 22ff 32ff         LI   r1, 0xFFFF
+0435: 7e41              CALL fill_row
+                
+                        ; 4 corner power pellets (3)
+0436: 1203              ADDI r1, r0, 3
+0437: 2400 3411         LI   r2, 0x0011
+0439: 5280              SW   r1, 0(r2)
+043a: 2400 341e         LI   r2, 0x001E
+043c: 5280              SW   r1, 0(r2)
+043d: 2400 34e1         LI   r2, 0x00E1
+043f: 5280              SW   r1, 0(r2)
+0440: 2400 34ee         LI   r2, 0x00EE
+0442: 5280              SW   r1, 0(r2)
+                        ; Ghost house gate (4) at (7, 6) & (8, 6)
+0443: 1204              ADDI r1, r0, 4
+0444: 2400 3467         LI   r2, 0x0067
+0446: 5280              SW   r1, 0(r2)
+0447: 5281              SW   r1, 1(r2)
+                        ; Clear tunnel (row 7: 0..3, 12..15), ghost house (row 7: 6..9), Pac spawn (7..8, 11)
+0448: 2400 3470         LI   r2, 0x0070
+044a: 5080              SW   r0, 0(r2)
+044b: 5081              SW   r0, 1(r2)
+044c: 5082              SW   r0, 2(r2)
+044d: 5083              SW   r0, 3(r2)
+044e: 5086              SW   r0, 6(r2)
+044f: 5087              SW   r0, 7(r2)
+0450: 5088              SW   r0, 8(r2)
+0451: 5089              SW   r0, 9(r2)
+0452: 508c              SW   r0, 12(r2)
+0453: 508d              SW   r0, 13(r2)
+0454: 508e              SW   r0, 14(r2)
+0455: 508f              SW   r0, 15(r2)
+0456: 2400 34b7         LI   r2, 0x00B7
+0458: 5080              SW   r0, 0(r2)
+0459: 5081              SW   r0, 1(r2)
+                
+                        ; Render entire 16x16 maze onto 128x128 display wall
+045a: 0400              CLR  r2
+045b: 0200      dm_y:   CLR  r1
+045c: 9884      dm_x:   SLLI r4, r2, 4
+045d: 090b              OR   r4, r4, r1
+045e: 4700              LW   r3, 0(r4)
+045f: 00c1              CMP  r3, r0
+0460: 620d              BEQ  dm_nx
+0461: 2801 3840         LI   r4, ST_BASE
+0463: 5309              SW   r1, S_GIDX(r4)
+0464: 550a              SW   r2, S_TX(r4)
+0465: 10ff              CMPI r3, 1
+0466: 6402              BNE  dm_nonw
+0467: 7e1c              CALL draw_wall_tile
+0468: 7001              J    dm_rst
+                dm_nonw:
+0469: 7e3c              CALL draw_item_tile
+046a: 2801 3840 dm_rst: LI   r4, ST_BASE
+046c: 4309              LW   r1, S_GIDX(r4)
+046d: 450a              LW   r2, S_TX(r4)
+046e: 1241      dm_nx:  INC  r1
+046f: 1070              CMPI r1, 16
+0470: 67eb              BLT  dm_x
+0471: 1481              INC  r2
+0472: 10b0              CMPI r2, 16
+0473: 67e7              BLT  dm_y
+0474: 2200 3235         LI   r1, after_maze
+0476: 8040              JR   r1
+                
+                fill_row:
+0477: 9684              SLLI r3, r2, 4
+0478: 1a10              ADDI r5, r0, 16
+0479: c841      frw_l:  ANDI r4, r1, 1
+047a: 6202              BEQ  frw_p
+047b: 1801              ADDI r4, r0, 1
+047c: 7001              J    frw_s
+047d: 1802      frw_p:  ADDI r4, r0, 2
+047e: 58c0      frw_s:  SW   r4, 0(r3)
+047f: a241              SRLI r1, r1, 1
+0480: 16c1              INC  r3
+0481: 1b7f              DEC  r5
+0482: 65f6              BNE  frw_l
+0483: 81c0              RET
+                
+                draw_wall_tile:
+0484: 9243              SLLI r1, r1, 3
+0485: 1241              INC  r1
+0486: 9483              SLLI r2, r2, 3
+0487: 1481              INC  r2
+0488: 1603              ADDI r3, r0, C_BLUE
+0489: 5585              SW   r2, VID_Y(r6)
+048a: 0840              MOV  r4, r1
+048b: 1a06              ADDI r5, r0, 6
+048c: 5984      dwt_t:  SW   r4, VID_X(r6)
+048d: 5786              SW   r3, VID_PLOT(r6)
+048e: 1901              INC  r4
+048f: 1b7f              DEC  r5
+0490: 65fb              BNE  dwt_t
+0491: 1885              ADDI r4, r2, 5
+0492: 5985              SW   r4, VID_Y(r6)
+0493: 0840              MOV  r4, r1
+0494: 1a06              ADDI r5, r0, 6
+0495: 5984      dwt_b:  SW   r4, VID_X(r6)
+0496: 5786              SW   r3, VID_PLOT(r6)
+0497: 1901              INC  r4
+0498: 1b7f              DEC  r5
+0499: 65fb              BNE  dwt_b
+049a: 1481              INC  r2
+049b: 1a04              ADDI r5, r0, 4
+049c: 1845              ADDI r4, r1, 5
+049d: 5585      dwt_s:  SW   r2, VID_Y(r6)
+049e: 5384              SW   r1, VID_X(r6)
+049f: 5786              SW   r3, VID_PLOT(r6)
+04a0: 5984              SW   r4, VID_X(r6)
+04a1: 5786              SW   r3, VID_PLOT(r6)
+04a2: 1481              INC  r2
+04a3: 1b7f              DEC  r5
+04a4: 65f8              BNE  dwt_s
+04a5: 81c0              RET
+                
+                draw_item_tile:
+04a6: 9243              SLLI r1, r1, 3
+04a7: 9483              SLLI r2, r2, 3
+04a8: 10fe              CMPI r3, 2
+04a9: 6412              BNE  dit_3
+04aa: 1243              ADDI r1, r1, 3
+04ab: 1483              ADDI r2, r2, 3
+04ac: 2600 363e         LI   r3, C_PELLET
+04ae: 5585              SW   r2, VID_Y(r6)
+04af: 5384              SW   r1, VID_X(r6)
+04b0: 5786              SW   r3, VID_PLOT(r6)
+04b1: 1241              INC  r1
+04b2: 5384              SW   r1, VID_X(r6)
+04b3: 5786              SW   r3, VID_PLOT(r6)
+04b4: 1481              INC  r2
+04b5: 5585              SW   r2, VID_Y(r6)
+04b6: 5384              SW   r1, VID_X(r6)
+04b7: 5786              SW   r3, VID_PLOT(r6)
+04b8: 127f              DEC  r1
+04b9: 5384              SW   r1, VID_X(r6)
+04ba: 5786              SW   r3, VID_PLOT(r6)
+04bb: 81c0              RET
+04bc: 10fd      dit_3:  CMPI r3, 3
+04bd: 6416              BNE  dit_4
+04be: 1242              ADDI r1, r1, 2
+04bf: 1482              ADDI r2, r2, 2
+04c0: 2600 363f         LI   r3, C_WHITE
+04c2: 1a04              ADDI r5, r0, 4
+04c3: 5585      dit_py: SW   r2, VID_Y(r6)
+04c4: 0840              MOV  r4, r1
+04c5: 5984              SW   r4, VID_X(r6)
+04c6: 5786              SW   r3, VID_PLOT(r6)
+04c7: 1901              INC  r4
+04c8: 5984              SW   r4, VID_X(r6)
+04c9: 5786              SW   r3, VID_PLOT(r6)
+04ca: 1901              INC  r4
+04cb: 5984              SW   r4, VID_X(r6)
+04cc: 5786              SW   r3, VID_PLOT(r6)
+04cd: 1901              INC  r4
+04ce: 5984              SW   r4, VID_X(r6)
+04cf: 5786              SW   r3, VID_PLOT(r6)
+04d0: 1481              INC  r2
+04d1: 1b7f              DEC  r5
+04d2: 65f0              BNE  dit_py
+04d3: 81c0              RET
+04d4: 1241      dit_4:  INC  r1
+04d5: 1483              ADDI r2, r2, 3
+04d6: 5585              SW   r2, VID_Y(r6)
+04d7: 2600 3633         LI   r3, C_PINK
+04d9: 1a06              ADDI r5, r0, 6
+04da: 5384      dit_g:  SW   r1, VID_X(r6)
+04db: 5786              SW   r3, VID_PLOT(r6)
+04dc: 1241              INC  r1
+04dd: 1b7f              DEC  r5
+04de: 65fb              BNE  dit_g
+04df: 81c0              RET

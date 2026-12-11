@@ -94,10 +94,82 @@ def _decode(text, i):
     return json.loads(chunk), j + 1
 
 
+def _known_geom(lib, name, attrs):
+    """Exact deterministic Logisim 3.7.2-5.0.0 geometry for common primitives (zero javac needed)."""
+    if lib == "Wiring" and name == "Constant" and attrs.get("facing", "east") == "east":
+        w = int(attrs.get("width", "1"))
+        bw = 14 if w <= 4 else (21 if w <= 8 else (35 if w <= 16 else 49))
+        return {"ends": [[0, 0, w, 2]], "tips": [""], "bounds": [-bw, -8, bw, 16], "attrs": dict(attrs)}
+    if lib == "Wiring" and name == "Tunnel":
+        w = int(attrs.get("width", "1"))
+        f = attrs.get("facing", "east")
+        bmap = {"east": [-18, -11, 19, 22], "west": [0, -11, 18, 22],
+                "north": [-8, 0, 16, 24], "south": [-8, -24, 16, 25]}
+        if f in bmap:
+            return {"ends": [[0, 0, w, 3]], "tips": [""], "bounds": bmap[f], "attrs": dict(attrs)}
+    if lib == "Wiring" and name == "Splitter" and attrs.get("facing", "east") == "east" and attrs.get("appear", "left") == "left":
+        inc = int(attrs.get("incoming", "2"))
+        fan = int(attrs.get("fanout", "2"))
+        cnts = [0] * fan
+        for b in range(inc):
+            v = attrs.get(f"bit{b}", "0")
+            if v != "none":
+                cnts[int(v)] += 1
+        ends = [[0, 0, inc, 3]] + [[20, -10 * (fan - gi), cnts[gi], 3] for gi in range(fan)]
+        return {"ends": ends, "tips": [""] * (fan + 1), "bounds": [0, -10 * fan, 21, 10 * fan + 1], "attrs": dict(attrs)}
+    if lib == "Wiring" and name == "Bit Extender":
+        iw, ow = int(attrs.get("in_width", "8")), int(attrs.get("out_width", "16"))
+        return {"ends": [[0, 0, ow, 2], [-40, 0, iw, 1]], "tips": ["", ""], "bounds": [-40, -20, 40, 40], "attrs": dict(attrs)}
+    if lib == "Plexers" and name == "Decoder" and attrs.get("facing", "east") == "east" and attrs.get("enable", "true") == "true":
+        s = int(attrs.get("select", "1"))
+        n = 1 << s
+        ends = [[20, -10 * (n - i), 1, 2] for i in range(n)] + [[0, 0, s, 1], [-10, 0, 1, 1]]
+        tips = [f"Output {i}" for i in range(n)] + ["Select", "Enable"]
+        return {"ends": ends, "tips": tips, "bounds": [-20, -10 * (n + 1), 40, 10 * (n + 2)], "attrs": dict(attrs)}
+    if lib == "Plexers" and name == "Multiplexer" and attrs.get("facing", "east") == "east" and attrs.get("enable", "false") == "false":
+        s, w = int(attrs.get("select", "1")), int(attrs.get("width", "1"))
+        if s == 1:
+            return {"ends": [[-30, -10, w, 1], [-30, 10, w, 1], [-20, 20, 1, 1], [0, 0, w, 2]],
+                    "tips": ["Input 0", "Input 1", "Select", "Output"], "bounds": [-30, -20, 30, 40], "attrs": dict(attrs)}
+        if s == 2:
+            return {"ends": [[-40, -20, w, 1], [-40, -10, w, 1], [-40, 0, w, 1], [-40, 10, w, 1], [-20, 20, 2, 1], [0, 0, w, 2]],
+                    "tips": ["Input 0", "Input 1", "Input 2", "Input 3", "Select", "Output"], "bounds": [-40, -30, 40, 60], "attrs": dict(attrs)}
+    if lib == "Arithmetic" and name == "Comparator":
+        w = int(attrs.get("width", "8"))
+        return {"ends": [[-40, -10, w, 1], [-40, 10, w, 1], [0, -10, 1, 2], [0, 0, 1, 2], [0, 10, 1, 2]],
+                "tips": ["A", "B", "Greater", "Equal", "Less"], "bounds": [-40, -20, 40, 40], "attrs": dict(attrs)}
+    if lib == "Memory" and name == "Register":
+        w = int(attrs.get("width", "8"))
+        return {"ends": [[60, 30, w, 2], [0, 30, w, 1], [0, 70, 1, 1], [30, 90, 1, 1], [0, 50, 1, 1]],
+                "tips": ["Output", "Data", "Clock", "Clear", "Enable"], "bounds": [0, 0, 60, 90], "attrs": dict(attrs)}
+    if lib == "IO" and name == "RGB Video":
+        vw, vh, sc = int(attrs.get("width", "32")), int(attrs.get("height", "32")), int(attrs.get("scale", "8"))
+        bw, bh = max(vw * sc + 14, 100), max(vh * sc + 14, 20)
+        xb, yb = (vw - 1).bit_length(), (vh - 1).bit_length()
+        cb = 24 if "24" in attrs.get("color", "24") else 16
+        return {"ends": [[0, 0, 1, 1], [10, 0, 1, 1], [20, 0, 1, 1], [40, 0, xb, 1], [50, 0, yb, 1], [60, 0, cb, 1]],
+                "tips": [], "bounds": [-30, -bh, bw, bh], "attrs": dict(attrs)}
+    if lib == "Gates" and name in ("AND Gate", "OR Gate", "NAND Gate") and attrs.get("facing", "east") == "east":
+        ins, w = int(attrs.get("inputs", "2")), int(attrs.get("width", "1"))
+        sz = int(attrs.get("size", "50"))
+        if sz == 50 and ins in (2, 3, 4):
+            # Logisim 50-px gate input y offsets: 2->(-20,+20), 3->(-20,0,+20), 4->(-20,-10,+10,+20)
+            yoffs = {2: (-20, 20), 3: (-20, 0, 20), 4: (-20, -10, 10, 20)}[ins]
+            dx = -60 if name == "NAND Gate" else -50
+            ends = [[0, 0, w, 2]] + [[dx, dy, w, 1] for dy in yoffs]
+            return {"ends": ends, "tips": [""] * (ins + 1), "bounds": [dx, -25, -dx, 50], "attrs": dict(attrs)}
+    return None
+
+
 def geom(lib, name, attrs):
     k = _key(lib, name, attrs)
     if k not in _cache:
-        probe_many([(lib, name, attrs)])
+        kg = _known_geom(lib, name, attrs)
+        if kg is not None:
+            _cache[k] = kg
+            json.dump(_cache, open(CACHE_FILE, "w", encoding="utf-8"))
+        else:
+            probe_many([(lib, name, attrs)])
     return _cache[k]
 
 
@@ -201,7 +273,7 @@ class Circuit:
             self.wires.append((a, b))
 
     # ---- connect a pin to a named net through a tunnel -------------------------------------
-    def connect(self, comp, port, net, stub=None, side=None):
+    def connect(self, comp, port, net, stub=None, side=None, labelfont="SansSerif plain 10", before_comp=False):
         i = comp.port(port)
         x, y, w = comp.end(i)
         if w == 0:  # width-agnostic (probe)
@@ -229,8 +301,12 @@ class Circuit:
         tx, ty = x + dx, y + dy
         self.wire((x, y), (tx, ty))
         facing = {"W": "east", "E": "west", "N": "south", "S": "north"}[side]
-        self.comps.append(Comp(self, "Wiring", "Tunnel", tx, ty,
-                               {"facing": facing, "width": w, "label": net, "labelfont": "SansSerif plain 10"}))
+        tun = Comp(self, "Wiring", "Tunnel", tx, ty,
+                   {"facing": facing, "width": w, "label": net, "labelfont": labelfont})
+        if before_comp and comp in self.comps:
+            self.comps.insert(self.comps.index(comp), tun)
+        else:
+            self.comps.append(tun)
         return (tx, ty)
 
     def wire_up(self, comp, mapping):

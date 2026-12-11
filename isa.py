@@ -14,7 +14,7 @@ C after ADD = carry out; after SUB = NOT borrow (C=1 when rs >= rt unsigned).
 
 OPS = {
     "R": 0x0, "ADDI": 0x1, "LUI": 0x2, "ORI": 0x3, "LW": 0x4, "SW": 0x5, "B": 0x6,
-    "JAL": 0x7, "JR": 0x8, "SLLI": 0x9, "SRLI": 0xA, "SRAI": 0xB, "ANDI": 0xC, "HALT": 0xF,
+    "JAL": 0x7, "JR": 0x8, "SLLI": 0x9, "SRLI": 0xA, "SRAI": 0xB, "ANDI": 0xC, "RETI": 0xD, "HALT": 0xF,
 }
 FUNCT = {"ADD": 0, "SUB": 1, "AND": 2, "OR": 3, "XOR": 4, "SLL": 5, "SRL": 6, "SRA": 7}
 ALU = FUNCT  # ALU op encoding is the same as the R-type funct
@@ -22,8 +22,13 @@ COND = {"BR": 0, "BEQ": 1, "BNE": 2, "BLT": 3, "BGE": 4, "BGT": 5, "BLTU": 6, "B
 
 # Memory map
 MMIO_PIXEL, MMIO_KEY, MMIO_SCORE, MMIO_TTY = 0xFF00, 0xFF01, 0xFF02, 0xFF03
+MMIO_VID_X, MMIO_VID_Y, MMIO_VID_PLOT, MMIO_VID_RST = 0xFF04, 0xFF05, 0xFF06, 0xFF07
+MMIO_LFSR, MMIO_TIMER_PERIOD, MMIO_TIMER_CTRL, MMIO_CHKPT_SAVE = 0xFF08, 0xFF09, 0xFF0A, 0xFF0B
+IRQ_VECTOR = 0x0002
+LFSR_SEED = 0xACE1      # non-zero reset seed for 16-bit Galois LFSR
+LFSR_POLY = 0xB400      # taps 16, 14, 13, 11 (x^16 + x^14 + x^13 + x^11 + 1)
 RAM_WORDS = 1024        # data RAM: 1K words x 22 bits (16 data + 6 SECDED)
-ROM_WORDS = 4096        # instruction ROM: 4K x 16
+ROM_WORDS = 4096        # instruction ROM: 4K x 16 (12-bit PC, >= 2048 words)
 
 # ---- control word (control ROM output, 19 bits) ------------------------------------------------
 CTRL_FIELDS = [  # name, lsb, width

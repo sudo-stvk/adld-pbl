@@ -31,7 +31,8 @@ By convention r7 holds return addresses (`CALL`/`RET`) and r6 holds the I/O base
 | 8 | `JR rs` | PC = rs | – |
 | 9 / A / B | `SLLI / SRLI / SRAI rd, rs, n` | shift by n (0..15) | ZNCV |
 | C | `ANDI rd, rs, imm6` | rd = rs & sext(imm6) | ZNCV |
-| D, E | reserved | NOP | – |
+| D | `RETI` | PC = EPC; FLAGS = EFLAGS; IE = 1 (return from timer IRQ) | ZNCV |
+| E | reserved | NOP | – |
 | F | `HALT` | stop the clock-enabled state (PC, registers, memory) | – |
 
 Branch conditions (field 11..9): 0 always, 1 Z, 2 !Z, 3 N⊕V (signed <), 4 !(N⊕V) (signed ≥),
@@ -52,10 +53,20 @@ Directives: `.equ NAME value`, `.org addr`, `.word v, ...`. Character literals: 
 | address | device | behaviour |
 |---|---|---|
 | 0x0000 – 0x03FF | ECC data RAM | 1024 words, mirrored up to 0xFEFF (only address bits 9..0 are used) |
-| 0xFF00 | pixel (write) | X = bits 4..0, Y = bits 9..5, colour = bits 15..10 (RRGGBB, 2 bits each) |
+| 0xFF00 | pixel (write, legacy) | 32×32 packed write to tile (0,0): X = bits 4..0, Y = bits 9..5, colour = bits 15..10 (RRGGBB) |
 | 0xFF01 | keyboard (read) | returns the ASCII code of the oldest key, or 0 if none. **Reading consumes the key.** |
-| 0xFF02 | score (write) | value shown on the 4 hex digits |
-| 0xFF03 | TTY (write) | bits 6..0 are printed as an ASCII character (used by the self-test) |
+| 0xFF02 | score (write) | value shown on the 4 hex digits (left pair = bits 15..8, right pair = bits 7..0) |
+| 0xFF03 | TTY (write) | bits 6..0 are printed as an ASCII character (used by the self-test & status) |
+| 0xFF04 | `VID_X` (write) | 7-bit X coordinate (`0..127`) for the 4×4 tiled 128×128 RGB Video display wall |
+| 0xFF05 | `VID_Y` (write) | 7-bit Y coordinate (`0..127`) for the 4×4 tiled 128×128 RGB Video display wall |
+| 0xFF06 | `VID_PLOT` (write) | writes 6-bit RRGGBB colour (`bits 5..0`) to pixel `(VID_X, VID_Y)` via 4-to-16 tile decoder |
+| 0xFF07 | `VID_RST` (write) | 1-cycle clear strobe: clears all 16,384 pixels across all 16 RGB Video tiles |
+| 0xFF08 | `LFSR` (read) | 16-bit Galois LFSR (`taps 16, 14, 13, 11`, poly `0xB400`, reset seed `0xACE1`) |
+| 0xFF09 | `TIMER_PERIOD` (write) | programmable frame timer period (`0` = disabled; `N > 0` fires IRQ every `N` cycles) |
+| 0xFF0A | `TIMER_CTRL` (R/W) | write: `bit 0` = `TIMER_IE`, `bit 1 = 1` acks `IRQ_PENDING`; read: `{IRQ_PENDING, TIMER_IE}` |
+| 0xFF0B | `CHKPT_SAVE` (write) | snapshots `R1..R7`, `FLAGS`, and `PC+1` into shadow bank; enables atomic 1-cycle `DED` rollback (`CNT_ROLLBACK`) |
+
+Interrupt vector: when `IRQ_PENDING & TIMER_IE & IE`, CPU saves `PC → EPC`, `FLAGS → EFLAGS`, masks `IE = 0`, and jumps to **`0x0002`**. `RETI` (`0xD000`) restores `PC`, `FLAGS`, and `IE = 1`.
 
 The I/O space is selected when address bits 15..8 = 0xFF. Reading any other I/O address returns 0.
 

@@ -6,7 +6,7 @@ One-command build for SiliconShield-X.
   python build.py --test   ... and run the emulator-vs-Logisim co-simulation tests
 
 Outputs (project root):
-  SiliconShield-X.circ           CPU with Pong in the instruction ROM
+  SiliconShield-X.circ           CPU with 128x128 Pac-Man in the instruction ROM
   SiliconShield-X_bricks.circ    CPU with Brick Breaker in the instruction ROM
   SiliconShield-X_selftest.circ  CPU with the self-test program in the instruction ROM
 """
@@ -27,7 +27,7 @@ def main():
         assembler.write_hex(words, base + ".hex")
         open(base + ".lst", "w").write(listing + "\n")
         print(f"assembled {os.path.basename(src)}: {len(words)} words")
-    for prog, out, mode in (("pong", "SiliconShield-X.circ", "pong"),
+    for prog, out, mode in (("pacman", "SiliconShield-X.circ", "pacman"),
                             ("bricks", "SiliconShield-X_bricks.circ", "bricks"),
                             ("selftest", "SiliconShield-X_selftest.circ", "pong")):
         words, _ = assembler.assemble_file(os.path.join(ROOT, "programs", prog + ".asm"))

@@ -6,9 +6,9 @@ ADLD experiential learning, Domain 1 (digital system design with combinational a
 
 | file | what it is |
 |---|---|
-| `SiliconShield-X.circ` | the complete computer, with **Pong** loaded in the instruction ROM |
-| `SiliconShield-X_bricks.circ` | the same computer, with **Brick Breaker** (Nokia-style Breakout) loaded |
-| `SiliconShield-X_selftest.circ` | the same computer, with the **self-test** program loaded |
+| `SiliconShield-X.circ` | the complete v2 computer (`128×128` seamless 4×4 display wall), with **4-Ghost Pac-Man** loaded |
+| `SiliconShield-X_bricks.circ` | the same v2 computer, with **Brick Breaker** loaded (`programs/pong.hex` also preserved) |
+| `SiliconShield-X_selftest.circ` | the same v2 computer, with the **self-test** program loaded |
 | `programs/*.asm / .hex / .lst` | assembly source, ROM image (loadable in Logisim) and listing |
 | `assembler.py` | two-pass assembler (labels, pseudo-instructions, `.equ`, char literals) |
 | `cpu_emulator.py` | cycle-accurate Python reference model, with the same fault switches |
@@ -44,15 +44,16 @@ ADLD experiential learning, Domain 1 (digital system design with combinational a
 
 * **Single-cycle Harvard CPU:** 16-bit instructions and data, 8 registers, Z/N/C/V flags, 16 opcodes (see `docs/ISA.md`).
 * **TMR:** three identical `ALU16` subcircuits compute every operation. A bitwise majority voter, `Y = AB + BC + CA`, masks any single faulty ALU. Carry and overflow are voted as well. Comparators flag *which* ALU disagrees, and a counter records every masked fault.
-* **SECDED memory:** 16 data bits + 5 Hamming bits + 1 overall parity bit = 22-bit words. A single-bit error is corrected and counted. A double-bit error is detected: the bad value is **not written back**, and the CPU **halts safely** in the same cycle.
+* **SECDED memory + `DED` auto-rollback:** 16 data bits + 5 Hamming bits + 1 overall parity bit = 22-bit words. A single-bit error is corrected and counted (`CNT_ECC`). On a double-bit error (`DED & ~PROT_OFF`), if software saved a checkpoint (`CHKPT_SAVE` at `0xFF0B`), the CPU executes an atomic 1-cycle hardware rollback restoring `R1..R7`, `FLAGS`, and `PC` from the shadow bank and increments `CNT_ROLLBACK`; without a checkpoint (`selftest.asm`), the bad value is blocked and the CPU halts safely (`ECC_FATAL` + `HALTED`).
+* **Seamless `128×128` 4×4 display wall, LFSR & Timer IRQ:** 16 × `32×32` `RGB Video` tiles (`scale=5`, `dx=160`, `dy=170`) addressed via 7-bit `VID_X`/`VID_Y` + 4-to-16 tile decoder + 1-cycle `VID_RST` clear (with full `0xFF00` backward compatibility), a 16-bit Galois LFSR (`0xFF08`, taps `16,14,13,11`), and a programmable frame timer (`0xFF09`/`0xFF0A`, vector `0x0002`, `RETI` `0xD000`).
 * **Fault injection and comparison:** `PROT_OFF` selects the raw ALU-A result and the uncorrected memory data. The same CPU, program and faults can then be compared with protection on and off.
 
 ## Running it in Logisim
 
-1. Open `SiliconShield-X.circ` (Pong), `SiliconShield-X_bricks.circ` (Brick Breaker), or `SiliconShield-X_selftest.circ` (self-test) in Logisim Evolution (3.7.2 through 5.0.0+; generated `.circ` files target the 3.7.2 schema so they open cleanly on both lab PCs and newer 5.0.0+ installs).
+1. Open `SiliconShield-X.circ` (128×128 4-Ghost Pac-Man), `SiliconShield-X_bricks.circ` (Brick Breaker), or `SiliconShield-X_selftest.circ` (self-test) in Logisim Evolution (3.7.2 through 5.0.0+; generated `.circ` files target the 3.7.2 schema so they open cleanly on both lab PCs and newer 5.0.0+ installs). `programs/pong.hex` can also be loaded via `INSTRUCTION_ROM → Load Image...`.
 2. **Simulate → Tick Frequency → the highest value**, then **Simulate → Ticks Enabled** (Ctrl+K).
 3. **Ctrl+R** (Simulate → Reset Simulation) restarts from the same initial state: PC = 0, RAM and display cleared.
-4. Flip a switch by clicking it with the **Poke tool** (hand icon). For Pong, click the **Keyboard** component with the Poke tool, then type `w`/`W` (up) and `s`/`S` (down); the scoreboard shows **WHITE (YOU)** vs **BLUE (CPU)** in decimal (`00`–`99`). For Brick Breaker (`SiliconShield-X_bricks.circ`), type `a`/`A` (left) and `d`/`D` (right); the scoreboard shows decimal **SCORE** (`00`–`99`) and **LIVES** (`03`–`00`), and any keypress restarts after `WIN!` or `GAME OVER`.
+4. Flip a switch by clicking it with the **Poke tool** (hand icon). For **Pac-Man** (`SiliconShield-X.circ`), click the **Keyboard** component and use `w`/`a`/`s`/`d` (buffered corner turning); the scoreboard shows decimal **SCORE/10** and **LIVES** (`03`–`00`), and toggling **`SEU_DED`** `0 → 1` injects a transient 2-bit RAM error that rolls back cleanly (`CNT_ROLLBACK` increments). For **Brick Breaker** (`SiliconShield-X_bricks.circ`), use `a`/`d`; for **Pong** (`programs/pong.hex`), use `w`/`s`.
 5. To run a different program, right-click `INSTRUCTION_ROM` → **Load Image…** → choose a `programs/*.hex` file, then press Ctrl+R.
 
 Speed: Logisim 3.7.2 simulates this circuit at about 100 clock cycles per second (Logisim 5.0.0 runs several times faster). The self-test (1,364 cycles) finishes in about 15 seconds on 3.7.2 (a few seconds on 5.0.0). Pong needs about 70 cycles per frame, so it runs smoothly enough to show paddle control, bouncing, scoring and the effect of faults. The `DELAY` constant in `pong.asm` is 0.

@@ -122,6 +122,8 @@ class Assembler:
             return [(7 << 12) | (self.reg(a[0]) << 9) | rel(self.ev(a[1]))]
         if mn == "JR":
             return [(8 << 12) | (self.reg(a[0]) << 6)]
+        if mn == "RETI":
+            return [0xD000]
         if mn == "HALT":
             return [0xF000]
         # pseudo
