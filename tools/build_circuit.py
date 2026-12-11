@@ -29,7 +29,7 @@ def rom_contents(addr_bits, data_bits, words):
 
 
 # =================================================================================================
-def build(program_words, overrides=None):
+def build(program_words, overrides=None, ui_mode="pong"):
     overrides = overrides or {}
     P = Project()
 
@@ -489,7 +489,8 @@ def build(program_words, overrides=None):
     c.connect(clk_comp, 0, "clk")
     c.text(310, 480, "system clock (Ctrl+K)", 11, bold=False)
 
-    c.text(200, 560, "KEYBOARD (Poke tool: w / s)", 12)
+    kb_hint = "KEYBOARD (Poke tool: a / d)" if ui_mode == "bricks" else "KEYBOARD (Poke tool: w / s)"
+    c.text(200, 560, kb_hint, 12)
     kb = c.add("IO", "Keyboard", 120, 610)
     c.wire_up(kb, {"Clock": "clk", "Read enable": "keyRE", "Clear": "zero1", "Available": "keyAvail",
                    "Data": "keyData"})
@@ -516,16 +517,21 @@ def build(program_words, overrides=None):
     v = c.add("IO", "RGB Video", vx, vy, width=32, height=32, scale=8, color="888 RGB (24 bit)", cursor="No Cursor")
     c.wire_up(v, {0: "vidRst", 1: "clk", 2: "pixWE", 3: "px", 4: "py", 5: "rgb24"})
 
-    c.text(1040, 490, "WHITE (YOU)", 12)
-    c.text(1120, 540, "VS", 14)
-    c.text(1200, 490, "BLUE (CPU)", 12)
+    if ui_mode == "bricks":
+        c.text(1040, 480, "SCORE (00-99)", 12)
+        c.text(1120, 520, "|", 14)
+        c.text(1200, 480, "LIVES", 12)
+    else:
+        c.text(1040, 480, "WHITE (YOU)", 12)
+        c.text(1120, 520, "VS", 14)
+        c.text(1200, 480, "BLUE (CPU)", 12)
     for hx, net, col in ((1010, "sc3", "#222222"), (1060, "sc2", "#222222"),
                          (1170, "sc1", "#0099cc"), (1220, "sc0", "#0099cc")):
-        h = c.add("IO", "Hex Digit Display", hx, 560, color=col)
+        h = c.add("IO", "Hex Digit Display", hx, 550, color=col)
         c.connect(h, "Data", net)
 
-    c.text(1120, 630, "TTY OUTPUT (FF03)", 14)
-    t = c.add("IO", "TTY", 1020, 730, rows=6, cols=32)
+    c.text(1120, 600, "TTY OUTPUT (FF03)", 14)
+    t = c.add("IO", "TTY", 1020, 700, rows=6, cols=32)
     c.wire_up(t, {"Clock": "clk", "Write enable": "ttyWE", "Data": "ttyChar", "Clear": "zero1"})
     return P
 

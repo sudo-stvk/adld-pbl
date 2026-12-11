@@ -7,6 +7,7 @@ ADLD experiential learning, Domain 1 (digital system design with combinational a
 | file | what it is |
 |---|---|
 | `SiliconShield-X.circ` | the complete computer, with **Pong** loaded in the instruction ROM |
+| `SiliconShield-X_bricks.circ` | the same computer, with **Brick Breaker** (Nokia-style Breakout) loaded |
 | `SiliconShield-X_selftest.circ` | the same computer, with the **self-test** program loaded |
 | `programs/*.asm / .hex / .lst` | assembly source, ROM image (loadable in Logisim) and listing |
 | `assembler.py` | two-pass assembler (labels, pseudo-instructions, `.equ`, char literals) |
@@ -48,10 +49,10 @@ ADLD experiential learning, Domain 1 (digital system design with combinational a
 
 ## Running it in Logisim
 
-1. Open `SiliconShield-X.circ` (Pong) or `SiliconShield-X_selftest.circ` in Logisim Evolution (3.7.2 through 5.0.0+; generated `.circ` files target the 3.7.2 schema so they open cleanly on both lab PCs and newer 5.0.0+ installs).
+1. Open `SiliconShield-X.circ` (Pong), `SiliconShield-X_bricks.circ` (Brick Breaker), or `SiliconShield-X_selftest.circ` (self-test) in Logisim Evolution (3.7.2 through 5.0.0+; generated `.circ` files target the 3.7.2 schema so they open cleanly on both lab PCs and newer 5.0.0+ installs).
 2. **Simulate → Tick Frequency → the highest value**, then **Simulate → Ticks Enabled** (Ctrl+K).
 3. **Ctrl+R** (Simulate → Reset Simulation) restarts from the same initial state: PC = 0, RAM and display cleared.
-4. Flip a switch by clicking it with the **Poke tool** (hand icon). For Pong, click the **Keyboard** component with the Poke tool, then type `w`/`W` (up) and `s`/`S` (down). The scoreboard below the screen shows **WHITE (YOU)** vs **BLUE (CPU)** in decimal (`00`–`99`).
+4. Flip a switch by clicking it with the **Poke tool** (hand icon). For Pong, click the **Keyboard** component with the Poke tool, then type `w`/`W` (up) and `s`/`S` (down); the scoreboard shows **WHITE (YOU)** vs **BLUE (CPU)** in decimal (`00`–`99`). For Brick Breaker (`SiliconShield-X_bricks.circ`), type `a`/`A` (left) and `d`/`D` (right); the scoreboard shows decimal **SCORE** (`00`–`99`) and **LIVES** (`03`–`00`), and any keypress restarts after `WIN!` or `GAME OVER`.
 5. To run a different program, right-click `INSTRUCTION_ROM` → **Load Image…** → choose a `programs/*.hex` file, then press Ctrl+R.
 
 Speed: Logisim 3.7.2 simulates this circuit at about 100 clock cycles per second (Logisim 5.0.0 runs several times faster). The self-test (1,364 cycles) finishes in about 15 seconds on 3.7.2 (a few seconds on 5.0.0). Pong needs about 70 cycles per frame, so it runs smoothly enough to show paddle control, bouncing, scoring and the effect of faults. The `DELAY` constant in `pong.asm` is 0.

@@ -1,0 +1,412 @@
+                ; =====================================================================================
+                ; SiliconShield-X  BRICK BREAKER  (Nokia-style Breakout on 32x32 RGB Display)
+                ;   Select Poke (hand) tool, click the Keyboard box, then a/A = left, d/D = right
+                ;   SCOREBOARD: SCORE (left 2 digits, decimal 00-99) | LIVES (right 2 digits, 03-00)
+                ;   32 bricks (4 rows x 8 cols) stored in SECDED ECC RAM[16..47]
+                ; =====================================================================================
+                .equ IO,        0xFF00
+                .equ KEY,       1
+                .equ SCORE_IO,  2
+                .equ TTY,       3
+                
+                ; RAM variables (0..15 reachable with off(r0))
+                .equ BX,        0       ; ball X (0..31)
+                .equ BY,        1       ; ball Y (0..29 or 31, never 30)
+                .equ DX,        2       ; ball X velocity (+1 or -1)
+                .equ DY,        3       ; ball Y velocity (+1 or -1)
+                .equ PX,        4       ; paddle left X (0..24, width = 8 on y = 30)
+                .equ PTS,       5       ; score in 2-digit decimal BCD (0x00..0x99)
+                .equ LIVES,     6       ; lives remaining (3..0)
+                .equ LEFT,      7       ; bricks remaining (32..0)
+                .equ BRICKS,    16      ; 32-word brick map in ECC RAM[16..47] (1=alive, 0=broken)
+                
+                ; 6-bit RRGGBB colours shifted to high byte (1-cycle LUI)
+                .equ WHITE_HI,  0xFC
+                .equ YELLOW_HI, 0xF0
+                .equ RED_HI,    0xC0
+                .equ GREEN_HI,  0x30
+                .equ CYAN_HI,   0x3C
+                
+0000: 2cff 3c00 start:  LI   r6, IO
+0002: 2200 3242         LI   r1, 'B'
+0004: 5383              SW   r1, TTY(r6)
+0005: 2200 3252         LI   r1, 'R'
+0007: 5383              SW   r1, TTY(r6)
+0008: 2200 3249         LI   r1, 'I'
+000a: 5383              SW   r1, TTY(r6)
+000b: 2200 3243         LI   r1, 'C'
+000d: 5383              SW   r1, TTY(r6)
+000e: 2200 324b         LI   r1, 'K'
+0010: 5383              SW   r1, TTY(r6)
+0011: 2200 3253         LI   r1, 'S'
+0013: 5383              SW   r1, TTY(r6)
+0014: 2200 3220         LI   r1, ' '
+0016: 5383              SW   r1, TTY(r6)
+0017: 2200 3261         LI   r1, 'a'
+0019: 5383              SW   r1, TTY(r6)
+001a: 2200 322f         LI   r1, '/'
+001c: 5383              SW   r1, TTY(r6)
+001d: 2200 3264         LI   r1, 'd'
+001f: 5383              SW   r1, TTY(r6)
+0020: 120c              ADDI r1, r0, 12         ; initial paddle X so first new_game erases safely
+0021: 5204              SW   r1, PX(r0)
+0022: 1210              ADDI r1, r0, 16
+0023: 5200              SW   r1, BX(r0)
+0024: 121c              ADDI r1, r0, 28
+0025: 5201              SW   r1, BY(r0)
+                
+                ; ------------------------------------------------------------------ new game -----------
+                new_game:
+                        ; erase old ball & old paddle cleanly (important on restart after WIN / GAME OVER)
+0026: 4200              LW   r1, BX(r0)
+0027: 4401              LW   r2, BY(r0)
+0028: 9885              SLLI r4, r2, 5
+0029: 090b              OR   r4, r4, r1
+002a: 5980              SW   r4, 0(r6)
+002b: 4204              LW   r1, PX(r0)
+002c: 0600              CLR  r3
+002d: 7efd              CALL draw_pad           ; erase old 8-px paddle on y=30
+                        ; reset state
+002e: 5005              SW   r0, PTS(r0)
+002f: 1203              ADDI r1, r0, 3
+0030: 5206              SW   r1, LIVES(r0)
+0031: 2200 3220         LI   r1, 32
+0033: 5207              SW   r1, LEFT(r0)
+0034: 120c              ADDI r1, r0, 12
+0035: 5204              SW   r1, PX(r0)
+0036: 7efe              CALL draw_wall          ; fill ECC RAM[16..47] = 1 and draw all 32 bricks
+0037: 7ee3              CALL show_score
+0038: 7000              J    serve
+                
+                ; ------------------------------------------------------------------ serve ball ---------
+0039: 4204      serve:  LW   r1, PX(r0)
+003a: 26fc              LUI  r3, WHITE_HI
+003b: 7eef              CALL draw_pad           ; ensure full 8-px white paddle at y=30
+003c: 4204              LW   r1, PX(r0)
+003d: 1244              ADDI r1, r1, 4          ; launch ball from center of paddle
+003e: 5200              SW   r1, BX(r0)
+003f: 141c              ADDI r2, r0, 28         ; row 28 (safely above paddle row 30)
+0040: 5401              SW   r2, BY(r0)
+0041: 1601              ADDI r3, r0, 1
+0042: 5602              SW   r3, DX(r0)
+0043: 163f              ADDI r3, r0, -1         ; launch upward toward bricks
+0044: 5603              SW   r3, DY(r0)
+0045: 9885              SLLI r4, r2, 5          ; plot reset ball immediately
+0046: 090b              OR   r4, r4, r1
+0047: 26f0              LUI  r3, YELLOW_HI
+0048: 091b              OR   r4, r4, r3
+0049: 5980              SW   r4, 0(r6)
+004a: 705e              J    frame_end
+                
+                ; ------------------------------------------------------------------ main loop ----------
+004b: 7e9d      loop:   CALL poll_in            ; poll #1 before ball step (zero FIFO lag)
+                
+                        ; ---- erase old ball
+004c: 4200              LW   r1, BX(r0)
+004d: 4401              LW   r2, BY(r0)
+004e: 9885              SLLI r4, r2, 5
+004f: 090b              OR   r4, r4, r1
+0050: 5980              SW   r4, 0(r6)
+                
+                        ; ---- horizontal step & left/right wall bounce
+0051: 4602              LW   r3, DX(r0)
+0052: 0258              ADD  r1, r1, r3         ; nx
+0053: 0041              CMP  r1, r0
+0054: 6603              BLT  hflip
+0055: 1061              CMPI r1, 31
+0056: 6a01              BGT  hflip
+0057: 7004              J    hok
+0058: 0619      hflip:  NEG  r3, r3
+0059: 5602              SW   r3, DX(r0)
+005a: 4200              LW   r1, BX(r0)
+005b: 0258              ADD  r1, r1, r3
+                hok:
+                        ; ---- vertical step & top wall bounce
+005c: 4603              LW   r3, DY(r0)
+005d: 0498              ADD  r2, r2, r3         ; ny
+005e: 0081              CMP  r2, r0
+005f: 6803              BGE  chk_brk
+0060: 1601              ADDI r3, r0, 1          ; hit top wall y=0 -> bounce down
+0061: 5603              SW   r3, DY(r0)
+0062: 1401              ADDI r2, r0, 1
+                
+                        ; ---- brick collision check (rows y = 2, 4, 6, 8)
+                chk_brk:
+0063: 18be              ADDI r4, r2, -2         ; r4 = ny - 2 (0, 2, 4, 6 for brick rows)
+0064: 0101              CMP  r4, r0
+0065: 6623              BLT  chk_pad
+0066: 113a              CMPI r4, 6
+0067: 6a21              BGT  chk_pad
+0068: cb01              ANDI r5, r4, 1
+0069: 641f              BNE  chk_pad
+006a: 9902              SLLI r4, r4, 2          ; ((ny - 2) >> 1) << 3 = (ny - 2) << 2
+006b: aa42              SRLI r5, r1, 2          ; col = nx >> 2 (0..7)
+006c: 092b              OR   r4, r4, r5         ; brick index 0..31
+006d: 4710              LW   r3, BRICKS(r4)     ; check ECC RAM[16 + idx]
+006e: 00c1              CMP  r3, r0
+006f: 6219              BEQ  chk_pad            ; already broken -> ball passes through freely
+                
+                        ; ---- HIT A BRICK!
+0070: 5110              SW   r0, BRICKS(r4)     ; mark brick broken in ECC RAM
+0071: 9942              SLLI r4, r5, 2          ; brick left x = col * 4
+0072: 9a85              SLLI r5, r2, 5          ; y << 5
+0073: 0b63              OR   r5, r5, r4         ; pixel (4c, y) colour 0
+0074: 5b80              SW   r5, 0(r6)
+0075: 1b41              INC  r5                 ; pixel (4c+1, y) colour 0
+0076: 5b80              SW   r5, 0(r6)
+0077: 1b41              INC  r5                 ; pixel (4c+2, y) colour 0
+0078: 5b80              SW   r5, 0(r6)
+                        ; bounce ball vertically back to the odd gap row it came from
+0079: 4603              LW   r3, DY(r0)
+007a: 0619              NEG  r3, r3
+007b: 5603              SW   r3, DY(r0)
+007c: 4401              LW   r2, BY(r0)         ; ny = old_BY (guaranteed odd empty row)
+                        ; increment BCD score & check WIN
+007d: 0a40              MOV  r5, r1             ; save nx in r5
+007e: 4205              LW   r1, PTS(r0)
+007f: 7ea1              CALL inc_bcd
+0080: 5205              SW   r1, PTS(r0)
+0081: 7e99              CALL show_score
+0082: 0340              MOV  r1, r5             ; restore nx
+0083: 4807              LW   r4, LEFT(r0)
+0084: 193f              DEC  r4
+0085: 5807              SW   r4, LEFT(r0)
+0086: 0101              CMP  r4, r0
+0087: 622a              BEQ  win_game
+0088: 7018              J    store_ball
+                
+                        ; ---- paddle collision check (y = 30, never land on y = 30)
+                chk_pad:
+0089: 10a2              CMPI r2, 30
+008a: 6414              BNE  chk_bot
+008b: 4804              LW   r4, PX(r0)
+008c: 0061              CMP  r1, r4
+008d: 660f              BLT  pad_miss
+008e: 1b07              ADDI r5, r4, 7          ; right edge = PX + 7
+008f: 0069              CMP  r1, r5
+0090: 6a0c              BGT  pad_miss
+                        ; paddle HIT -> bounce UP to y=28 and steer DX by left/right half
+0091: 163f              ADDI r3, r0, -1
+0092: 5603              SW   r3, DY(r0)
+0093: 141c              ADDI r2, r0, 28
+0094: 1904              ADDI r4, r4, 4          ; midpoint = PX + 4
+0095: 0061              CMP  r1, r4
+0096: 6603              BLT  go_left
+0097: 1601              ADDI r3, r0, 1
+0098: 5602              SW   r3, DX(r0)
+0099: 7007              J    store_ball
+                go_left:
+009a: 163f              ADDI r3, r0, -1
+009b: 5602              SW   r3, DX(r0)
+009c: 7004              J    store_ball
+                pad_miss:
+009d: 1481              INC  r2                 ; skip y=30 -> gutter y=31 (disjoint from paddle)
+009e: 7002              J    store_ball
+                
+                        ; ---- bottom edge check (y > 31 -> lose life)
+                chk_bot:
+009f: 10a1              CMPI r2, 31
+00a0: 6a09              BGT  lose_life
+                
+                store_ball:
+00a1: 5200              SW   r1, BX(r0)
+00a2: 5401              SW   r2, BY(r0)
+00a3: 9885              SLLI r4, r2, 5
+00a4: 090b              OR   r4, r4, r1
+00a5: 26f0              LUI  r3, YELLOW_HI
+00a6: 091b              OR   r4, r4, r3
+00a7: 5980              SW   r4, 0(r6)
+                
+00a8: 7e40              CALL poll_in            ; poll #2 after ball step -> 2x faster paddle response
+                frame_end:
+00a9: 71a1              J    loop
+                
+                ; ------------------------------------------------------------------ life / win / over --
+                lose_life:
+00aa: 4206              LW   r1, LIVES(r0)
+00ab: 127f              DEC  r1
+00ac: 5206              SW   r1, LIVES(r0)
+00ad: 7e6d              CALL show_score
+00ae: 4206              LW   r1, LIVES(r0)
+00af: 0041              CMP  r1, r0
+00b0: 6213              BEQ  game_over
+00b1: 7187              J    serve
+                
+                win_game:
+00b2: 5200              SW   r1, BX(r0)         ; save final ball coords so new_game erases cleanly
+00b3: 5401              SW   r2, BY(r0)
+00b4: 2200 320a         LI   r1, 10
+00b6: 5383              SW   r1, TTY(r6)
+00b7: 2200 3257         LI   r1, 'W'
+00b9: 5383              SW   r1, TTY(r6)
+00ba: 2200 3249         LI   r1, 'I'
+00bc: 5383              SW   r1, TTY(r6)
+00bd: 2200 324e         LI   r1, 'N'
+00bf: 5383              SW   r1, TTY(r6)
+00c0: 2200 3221         LI   r1, '!'
+00c2: 5383              SW   r1, TTY(r6)
+00c3: 701e              J    wait_restart
+                
+                game_over:
+00c4: 2200 320a         LI   r1, 10
+00c6: 5383              SW   r1, TTY(r6)
+00c7: 2200 3247         LI   r1, 'G'
+00c9: 5383              SW   r1, TTY(r6)
+00ca: 2200 3241         LI   r1, 'A'
+00cc: 5383              SW   r1, TTY(r6)
+00cd: 2200 324d         LI   r1, 'M'
+00cf: 5383              SW   r1, TTY(r6)
+00d0: 2200 3245         LI   r1, 'E'
+00d2: 5383              SW   r1, TTY(r6)
+00d3: 2200 3220         LI   r1, ' '
+00d5: 5383              SW   r1, TTY(r6)
+00d6: 2200 324f         LI   r1, 'O'
+00d8: 5383              SW   r1, TTY(r6)
+00d9: 2200 3256         LI   r1, 'V'
+00db: 5383              SW   r1, TTY(r6)
+00dc: 2200 3245         LI   r1, 'E'
+00de: 5383              SW   r1, TTY(r6)
+00df: 2200 3252         LI   r1, 'R'
+00e1: 5383              SW   r1, TTY(r6)
+                
+                wait_restart:
+00e2: 4381              LW   r1, KEY(r6)        ; wait for any keypress to restart
+00e3: 0041              CMP  r1, r0
+00e4: 63fd              BEQ  wait_restart
+00e5: 4381      wr_fl:  LW   r1, KEY(r6)        ; flush any remaining buffered repeats
+00e6: 0041              CMP  r1, r0
+00e7: 65fd              BNE  wr_fl
+00e8: 713d              J    new_game
+                
+                ; ------------------------------------------------------------------ subroutines --------
+                ; poll_in: drain Keyboard FIFO completely (zero lag), move white paddle 2 px left (a/A)
+                ; or right (d/D) on row y=30 (PX in 0..24). Clobbers r1..r5.
+                poll_in:
+00e9: 0400              CLR  r2
+00ea: 4381      pi_drn: LW   r1, KEY(r6)
+00eb: 0041              CMP  r1, r0
+00ec: 6202              BEQ  pi_chk
+00ed: 0440              MOV  r2, r1
+00ee: 71fb              J    pi_drn
+00ef: 0081      pi_chk: CMP  r2, r0
+00f0: 6205              BEQ  pi_ret
+00f1: c49f              ANDI r2, r2, 31         ; 'a'/'A' -> 1, 'd'/'D' -> 4
+00f2: 10bf              CMPI r2, 1
+00f3: 6203              BEQ  pi_left
+00f4: 10bc              CMPI r2, 4
+00f5: 6213              BEQ  pi_right
+00f6: 81c0      pi_ret: RET
+                
+                ; Move paddle LEFT up to 2 pixels (clamped at 0)
+                pi_left:
+00f7: 1a02              ADDI r5, r0, 2
+00f8: 4204              LW   r1, PX(r0)
+00f9: 2403 34c0         LI   r2, 30 << 5        ; row 30 pre-shifted (0x03C0)
+00fb: 26fc              LUI  r3, WHITE_HI
+00fc: 0041      pi_ll:  CMP  r1, r0
+00fd: 6209              BEQ  pi_ld
+00fe: 1847              ADDI r4, r1, 7          ; erase rightmost pixel (PX+7, 30)
+00ff: 0913              OR   r4, r4, r2
+0100: 5980              SW   r4, 0(r6)
+0101: 127f              DEC  r1                 ; new left X = PX - 1
+0102: 0853              OR   r4, r1, r2         ; draw new leftmost pixel (PX-1, 30)
+0103: 091b              OR   r4, r4, r3
+0104: 5980              SW   r4, 0(r6)
+0105: 1b7f              DEC  r5
+0106: 65f5              BNE  pi_ll
+0107: 5204      pi_ld:  SW   r1, PX(r0)
+0108: 81c0              RET
+                
+                ; Move paddle RIGHT up to 2 pixels (clamped at 24)
+                pi_right:
+0109: 1a02              ADDI r5, r0, 2
+010a: 4204              LW   r1, PX(r0)
+010b: 2403 34c0         LI   r2, 30 << 5        ; row 30 pre-shifted (0x03C0)
+010d: 26fc              LUI  r3, WHITE_HI
+010e: 1068      pi_rl:  CMPI r1, 24
+010f: 6209              BEQ  pi_rd
+0110: 0853              OR   r4, r1, r2         ; erase leftmost pixel (PX, 30)
+0111: 5980              SW   r4, 0(r6)
+0112: 1241              INC  r1
+0113: 1847              ADDI r4, r1, 7          ; draw new rightmost pixel (PX+7, 30)
+0114: 0913              OR   r4, r4, r2
+0115: 091b              OR   r4, r4, r3
+0116: 5980              SW   r4, 0(r6)
+0117: 1b7f              DEC  r5
+0118: 65f5              BNE  pi_rl
+0119: 5204      pi_rd:  SW   r1, PX(r0)
+011a: 81c0              RET
+                
+                ; show_score: pack (PTS << 8) | LIVES -> SCORE display (0xFF02). Clobbers r3, r4.
+                show_score:
+011b: 4605              LW   r3, PTS(r0)
+011c: 96c8              SLLI r3, r3, 8
+011d: 4806              LW   r4, LIVES(r0)
+011e: 06e3              OR   r3, r3, r4
+011f: 5782              SW   r3, SCORE_IO(r6)
+0120: 81c0              RET
+                
+                ; inc_bcd: increment 2-digit decimal BCD in r1 (00..99, wraps 99 -> 00). Uses r3.
+                inc_bcd:
+0121: 1241              INC  r1
+0122: c64f              ANDI r3, r1, 15
+0123: 10f6              CMPI r3, 10
+0124: 6405              BNE  bcd_ok
+0125: 1246              ADDI r1, r1, 6
+0126: a644              SRLI r3, r1, 4
+0127: 10f6              CMPI r3, 10
+0128: 6401              BNE  bcd_ok
+0129: 0200              CLR  r1
+012a: 81c0      bcd_ok: RET
+                
+                ; draw_pad: draw 8-pixel horizontal paddle at (r1..r1+7, 30) in colour r3. Uses r1, r2, r4, r5.
+                draw_pad:
+012b: 2403 34c0         LI   r2, 30 << 5
+012d: 1a08              ADDI r5, r0, 8
+012e: 0853      dp_l:   OR   r4, r1, r2
+012f: 091b              OR   r4, r4, r3
+0130: 5980              SW   r4, 0(r6)
+0131: 1241              INC  r1
+0132: 1b7f              DEC  r5
+0133: 65fa              BNE  dp_l
+0134: 81c0              RET
+                
+                ; draw_wall: initialize ECC RAM[16..47]=1 and draw 4 color-coded rows of 8 bricks (3x1 px each)
+                draw_wall:
+0135: 0bc0              MOV  r5, r7             ; save return address
+0136: 1200              ADDI r1, r0, 0          ; row index 0 (y=2) -> Red
+0137: 26c0              LUI  r3, RED_HI
+0138: 7e0a              CALL draw_row
+0139: 1201              ADDI r1, r0, 1          ; row index 1 (y=4) -> Yellow
+013a: 26f0              LUI  r3, YELLOW_HI
+013b: 7e07              CALL draw_row
+013c: 1202              ADDI r1, r0, 2          ; row index 2 (y=6) -> Green
+013d: 2630              LUI  r3, GREEN_HI
+013e: 7e04              CALL draw_row
+013f: 1203              ADDI r1, r0, 3          ; row index 3 (y=8) -> Cyan
+0140: 263c              LUI  r3, CYAN_HI
+0141: 7e01              CALL draw_row
+0142: 8140              JR   r5
+                
+                ; draw_row: draw 8 bricks in row r1 (0..3) with colour r3, setting ECC RAM[16+r1*8..+7]=1
+                ; Preserves r5 (draw_wall return address), r6 (IO base), and r7 (return address).
+                draw_row:
+0143: 9441              SLLI r2, r1, 1          ; 2*r1
+0144: 1482              ADDI r2, r2, 2          ; y = 2 + 2*r1
+0145: 9485              SLLI r2, r2, 5          ; y << 5
+0146: 049b              OR   r2, r2, r3         ; r2 = (y << 5) | colour
+0147: 9243              SLLI r1, r1, 3          ; r1 = brick index (r1 * 8)
+0148: 0800              CLR  r4                 ; r4 = x (0, 4, 8, ..., 28)
+0149: 1601      dr_l:   ADDI r3, r0, 1
+014a: 5650              SW   r3, BRICKS(r1)     ; ECC RAM[16 + idx] = 1
+014b: 06a3              OR   r3, r2, r4         ; pixel (x, y) in colour
+014c: 5780              SW   r3, 0(r6)
+014d: 16c1              INC  r3                 ; pixel (x+1, y)
+014e: 5780              SW   r3, 0(r6)
+014f: 16c1              INC  r3                 ; pixel (x+2, y)
+0150: 5780              SW   r3, 0(r6)
+0151: 1241              INC  r1                 ; next brick index
+0152: 1904              ADDI r4, r4, 4          ; next brick x += 4
+0153: 1120              CMPI r4, 32
+0154: 65f4              BNE  dr_l
+0155: 81c0              RET

@@ -11069,65 +11069,65 @@ a1 6608 1905 a1 6a05 1601 5602 4200
       <a name="label" val="rgb24"/>
       <a name="labelfont" val="SansSerif plain 10"/>
     </comp>
-    <comp lib="5" loc="(1010,560)" name="Hex Digit Display">
+    <comp lib="5" loc="(1010,550)" name="Hex Digit Display">
       <a name="color" val="#222222"/>
     </comp>
-    <comp lib="0" loc="(1010,580)" name="Tunnel">
+    <comp lib="0" loc="(1010,570)" name="Tunnel">
       <a name="facing" val="north"/>
       <a name="width" val="4"/>
       <a name="label" val="sc3"/>
       <a name="labelfont" val="SansSerif plain 10"/>
     </comp>
-    <comp lib="5" loc="(1060,560)" name="Hex Digit Display">
+    <comp lib="5" loc="(1060,550)" name="Hex Digit Display">
       <a name="color" val="#222222"/>
     </comp>
-    <comp lib="0" loc="(1060,580)" name="Tunnel">
+    <comp lib="0" loc="(1060,570)" name="Tunnel">
       <a name="facing" val="north"/>
       <a name="width" val="4"/>
       <a name="label" val="sc2"/>
       <a name="labelfont" val="SansSerif plain 10"/>
     </comp>
-    <comp lib="5" loc="(1170,560)" name="Hex Digit Display">
+    <comp lib="5" loc="(1170,550)" name="Hex Digit Display">
       <a name="color" val="#0099cc"/>
     </comp>
-    <comp lib="0" loc="(1170,580)" name="Tunnel">
+    <comp lib="0" loc="(1170,570)" name="Tunnel">
       <a name="facing" val="north"/>
       <a name="width" val="4"/>
       <a name="label" val="sc1"/>
       <a name="labelfont" val="SansSerif plain 10"/>
     </comp>
-    <comp lib="5" loc="(1220,560)" name="Hex Digit Display">
+    <comp lib="5" loc="(1220,550)" name="Hex Digit Display">
       <a name="color" val="#0099cc"/>
     </comp>
-    <comp lib="0" loc="(1220,580)" name="Tunnel">
+    <comp lib="0" loc="(1220,570)" name="Tunnel">
       <a name="facing" val="north"/>
       <a name="width" val="4"/>
       <a name="label" val="sc0"/>
       <a name="labelfont" val="SansSerif plain 10"/>
     </comp>
-    <comp lib="5" loc="(1020,730)" name="TTY">
+    <comp lib="5" loc="(1020,700)" name="TTY">
       <a name="rows" val="6"/>
       <a name="cols" val="32"/>
     </comp>
-    <comp lib="0" loc="(940,730)" name="Tunnel">
+    <comp lib="0" loc="(940,700)" name="Tunnel">
       <a name="facing" val="east"/>
       <a name="width" val="1"/>
       <a name="label" val="clk"/>
       <a name="labelfont" val="SansSerif plain 10"/>
     </comp>
-    <comp lib="0" loc="(1030,760)" name="Tunnel">
+    <comp lib="0" loc="(1030,730)" name="Tunnel">
       <a name="facing" val="north"/>
       <a name="width" val="1"/>
       <a name="label" val="ttyWE"/>
       <a name="labelfont" val="SansSerif plain 10"/>
     </comp>
-    <comp lib="0" loc="(1000,720)" name="Tunnel">
+    <comp lib="0" loc="(1000,690)" name="Tunnel">
       <a name="facing" val="east"/>
       <a name="width" val="7"/>
       <a name="label" val="ttyChar"/>
       <a name="labelfont" val="SansSerif plain 10"/>
     </comp>
-    <comp lib="0" loc="(1040,820)" name="Tunnel">
+    <comp lib="0" loc="(1040,790)" name="Tunnel">
       <a name="facing" val="north"/>
       <a name="width" val="1"/>
       <a name="label" val="zero1"/>
@@ -11197,19 +11197,19 @@ a1 6608 1905 a1 6a05 1601 5602 4200
       <a name="text" val="32 x 32 DISPLAY (FF00)"/>
       <a name="font" val="SansSerif bold 14"/>
     </comp>
-    <comp lib="6" loc="(1040,490)" name="Text">
+    <comp lib="6" loc="(1040,480)" name="Text">
       <a name="text" val="WHITE (YOU)"/>
       <a name="font" val="SansSerif bold 12"/>
     </comp>
-    <comp lib="6" loc="(1120,540)" name="Text">
+    <comp lib="6" loc="(1120,520)" name="Text">
       <a name="text" val="VS"/>
       <a name="font" val="SansSerif bold 14"/>
     </comp>
-    <comp lib="6" loc="(1200,490)" name="Text">
+    <comp lib="6" loc="(1200,480)" name="Text">
       <a name="text" val="BLUE (CPU)"/>
       <a name="font" val="SansSerif bold 12"/>
     </comp>
-    <comp lib="6" loc="(1120,630)" name="Text">
+    <comp lib="6" loc="(1120,600)" name="Text">
       <a name="text" val="TTY OUTPUT (FF03)"/>
       <a name="font" val="SansSerif bold 14"/>
     </comp>
@@ -11405,13 +11405,13 @@ a1 6608 1905 a1 6a05 1601 5602 4200
     <wire from="(1060,360)" to="(1060,440)"/>
     <wire from="(1070,360)" to="(1070,380)"/>
     <wire from="(1080,360)" to="(1080,440)"/>
-    <wire from="(1010,560)" to="(1010,580)"/>
-    <wire from="(1060,560)" to="(1060,580)"/>
-    <wire from="(1170,560)" to="(1170,580)"/>
-    <wire from="(1220,560)" to="(1220,580)"/>
-    <wire from="(1020,730)" to="(940,730)"/>
-    <wire from="(1030,740)" to="(1030,760)"/>
-    <wire from="(1020,720)" to="(1000,720)"/>
-    <wire from="(1040,740)" to="(1040,820)"/>
+    <wire from="(1010,550)" to="(1010,570)"/>
+    <wire from="(1060,550)" to="(1060,570)"/>
+    <wire from="(1170,550)" to="(1170,570)"/>
+    <wire from="(1220,550)" to="(1220,570)"/>
+    <wire from="(1020,700)" to="(940,700)"/>
+    <wire from="(1030,710)" to="(1030,730)"/>
+    <wire from="(1020,690)" to="(1000,690)"/>
+    <wire from="(1040,710)" to="(1040,790)"/>
   </circuit>
 </project>
