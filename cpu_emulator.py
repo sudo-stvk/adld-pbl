@@ -185,6 +185,7 @@ class CPU:
                     self.vid_y = rd2 & 0x7F
                 elif lo8 == 0x06:
                     self.fb[(self.vid_x, self.vid_y)] = rd2 & 0x3F
+                    self.vid_x = (self.vid_x + 1) & 0x7F
                     self.pixel_writes += 1
                 elif lo8 == 0x07:
                     self.fb.clear()

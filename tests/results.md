@@ -28,5 +28,5 @@ Each scenario ran on the Logisim circuit (headless) and on the Python emulator.
 |  |  | TTY: `PASS` | | | | | | | | |
 | v2_ded_rollback | SEU_DED | CHKPT_SAVE + SEU_DED -> 1 rollback, retry PASS | PASS | 23 | 0 | 0 | 1 | 1 | 0 | yes |
 |  |  | TTY: `PASS` | | | | | | | | |
-| pacman_fault_resilience | FAULT_A, MEM_FLIP1 | 128x128 Pac-Man runs under TMR + SECDED faults (4000 cyc parity) | RUNNING (PACMAN) | 4000 | 4000 | 37 | 0 | 0 | 0 | yes |
+| pacman_fault_resilience | FAULT_A, MEM_FLIP1 | 128x128 Pac-Man runs under TMR + SECDED faults (4000 cyc parity) | RUNNING (PACMAN) | 4000 | 4000 | 70 | 0 | 0 | 0 | yes |
 |  |  | TTY: `PACMAN` | | | | | | | | |

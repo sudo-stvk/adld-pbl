@@ -502,11 +502,15 @@ def build(program_words, overrides=None, ui_mode="pacman"):
     c.and_(["IO_WE", "selChkpt"], "chkptWE")
     c.const(0, 1, "zero1")
 
-    # 128x128 Tiled Video Engine (7-bit X/Y + legacy 0xFF00 compat + 4-to-16 tile decoder + 1-cycle RST)
+    # 128x128 Tiled Video Engine (7-bit X/Y w/ auto-inc on VID_PLOT + legacy 0xFF00 compat + 4-to-16 decoder + 1-cyc RST)
     c.col(260)
     c.text(c.cx + 80, c.cy - 20, "128x128 TILED VIDEO ENGINE", 12)
     c.splitg("IO_WDATA", 16, [(0, 7, "wLo8"), (8, 15, None)])
-    c.reg("wLo8", "vidX8", "clk", 8, en="vidXWE", label="VID_X_REG")
+    c.const(1, 8, "one8")
+    c.adder("vidX8", "one8", "vidXp1", 8)
+    c.mux(["vidXp1", "wLo8"], "vidXWE", "vidXD", 8)
+    c.or_(["vidXWE", "vidPlotWE"], "vidXEn")
+    c.reg("vidXD", "vidX8", "clk", 8, en="vidXEn", label="VID_X_REG")
     c.reg("wLo8", "vidY8", "clk", 8, en="vidYWE", label="VID_Y_REG")
     c.splitg("vidX8", 8, [(0, 4, "vx5"), (5, 6, "vtx"), (7, 7, None)])
     c.splitg("vidY8", 8, [(0, 4, "vy5"), (5, 6, "vty"), (7, 7, None)])
@@ -595,79 +599,93 @@ def build(program_words, overrides=None, ui_mode="pacman"):
             c.pin_out("T_" + nm, 16 if nm.startswith(("CNT", "R")) else 1, net=nm)
 
     # ===== TOP-LEFT DEMO PANEL (fits cleanly inside <= 1300 x 800 px at 100% zoom) ===============
-    # --- Left column (x = 20..290): Fault switches, Clock, Keyboard, Scoreboard
-    c.text(150, 50, "FAULT INJECTION & CONTROLS", 12)
-    sw = [("PROT_OFF", 1, 140, 80, "bypass TMR+ECC"),
-          ("FAULT_A", 1, 140, 120, "corrupt ALU-A"),
-          ("FAULT_B", 1, 140, 160, "corrupt ALU-B"),
-          ("SEU_A", 1, 140, 200, "1-cyc ALU upset"),
-          ("FAULT_MASK", 16, 200, 250, "0=0x0004"),
-          ("MEM_FLIP1", 1, 140, 300, "1-bit RAM (SEC)"),
-          ("MEM_FLIP2", 1, 140, 340, "2-bit RAM (DED)"),
-          ("SEU_DED", 1, 140, 380, "1-shot DED rb")]
+    # Ergonomic layout:
+    #   Far-left  (x =  20..270): Fault Injection switches, Clock, Status LEDs & Registers
+    #   Center    (x = 290..565): Scoreboard + Keyboard (directly beside Display!), Telemetry & TTY
+    #   Right     (x = 580..1234): Seamless 0-gap 4x4 128x128 Display Wall (scale=5, dx=160, dy=160)
+    c.text(140, 50, "FAULT INJECTION", 12)
+    sw = [("PROT_OFF", 1, 130, 80, "bypass TMR+ECC"),
+          ("FAULT_A", 1, 130, 110, "corrupt ALU-A"),
+          ("FAULT_B", 1, 130, 140, "corrupt ALU-B"),
+          ("SEU_A", 1, 130, 170, "1-cyc ALU upset"),
+          ("FAULT_MASK", 16, 190, 210, "0=0x0004"),
+          ("MEM_FLIP1", 1, 130, 260, "1-bit RAM (SEC)"),
+          ("MEM_FLIP2", 1, 130, 290, "2-bit RAM (DED)"),
+          ("SEU_DED", 1, 130, 320, "1-shot DED rb")]
     for nm, w, px, py, desc in sw:
         if nm in overrides and nm != "MAXCYC":
             c.const(int(overrides[nm]), w, nm, xy=(px, py))
         else:
             c.pin_in(nm, w, xy=(px, py))
-        c.text(px + (100 if w == 1 else 70), py, desc, 10, bold=False)
-    clk_comp = c.add("Wiring", "Clock", 140, 420, label="CLK")
+        c.text(px + (90 if w == 1 else 60), py, desc, 10, bold=False)
+    clk_comp = c.add("Wiring", "Clock", 130, 360, label="CLK")
     c.connect(clk_comp, 0, "clk")
-    c.text(240, 420, "clock (Ctrl+K)", 10, bold=False)
+    c.text(220, 360, "clock (Ctrl+K)", 10, bold=False)
 
-    kb_hint = {"bricks": "KEYBOARD (a / d)", "pong": "KEYBOARD (w / s)"}.get(ui_mode, "KEYBOARD (w/a/s/d)")
-    c.text(160, 470, kb_hint, 12)
-    kb = c.add("IO", "Keyboard", 90, 510)
-    c.wire_up(kb, {"Clock": "clk", "Read enable": "keyRE", "Clear": "zero1", "Available": "keyAvail",
-                   "Data": "keyData"})
-
-    if ui_mode == "pong":
-        c.text(110, 650, "WHITE", 12); c.text(160, 700, "VS", 12); c.text(220, 650, "BLUE", 12)
-    else:
-        c.text(110, 650, "SCORE", 12); c.text(160, 700, "|", 14); c.text(220, 650, "LIVES", 12)
-    for hx, net, col in ((80, "sc3", "#222222"), (130, "sc2", "#222222"),
-                         (200, "sc1", "#0099cc"), (250, "sc0", "#0099cc")):
-        h = c.add("IO", "Hex Digit Display", hx, 720, color=col)
-        c.connect(h, "Data", net)
-
-    # --- Center column (x = 310..565): Status LEDs, Telemetry Probes, Registers & TTY
-    c.text(440, 50, "STATUS & TELEMETRY", 12)
+    # Status LEDs & Register probes below fault switches (far left)
+    c.text(140, 410, "FAULT LEDS & REGS", 12)
     leds = [("HALTED", "#ff0000"), ("ECC_FATAL", "#ff0000"), ("MISMATCH", "#ffa000"), ("BAD_A", "#ffa000"),
             ("BAD_B", "#ffa000"), ("BAD_C", "#ffa000"), ("ECC_FIX", "#00c000")]
     for idx, (nm, col) in enumerate(leds):
-        l = c.add("IO", "LED", 360, 80 + 30 * idx, color=col, label=nm, facing="west")
+        l = c.add("IO", "LED", 90, 440 + 30 * idx, color=col, label=nm, facing="west")
         c.connect(l, 0, nm)
-    telem = ("PC", "INSTR", "CNT_CYC", "CNT_TMR", "CNT_ECC", "CNT_RB", "FLAGS")
-    for idx, nm in enumerate(telem):
-        lbl = "CNT_ROLLBACK" if nm == "CNT_RB" else nm
-        c.probe(nm, lbl, xy=(480, 80 + 40 * idx))
-    for k in range(1, 5):
-        c.probe(f"R{k}", f"R{k}", xy=(360, 320 + 40 * (k - 1)))
-    for k in range(5, 8):
-        c.probe(f"R{k}", f"R{k}", xy=(480, 360 + 40 * (k - 5)))
+    for k in range(1, 8):
+        c.probe(f"R{k}", f"R{k}", xy=(220, 440 + 40 * (k - 1)))
     if "MAXCYC" not in overrides:
-        c.pin_out("halt", 1, net="HALTED", xy=(360, 490))
+        c.pin_out("halt", 1, net="HALTED", xy=(90, 680))
 
-    c.text(440, 550, "TTY OUTPUT (FF03)", 12)
-    t = c.add("IO", "TTY", 330, 660, rows=6, cols=32)
+    # --- Center column (directly next to the 128x128 Display Wall!): Scoreboard, Keyboard, Telemetry, TTY
+    if ui_mode == "pong":
+        c.text(360, 60, "WHITE", 12); c.text(430, 110, "VS", 12); c.text(500, 60, "BLUE", 12)
+    else:
+        c.text(360, 60, "SCORE", 12); c.text(430, 110, "|", 14); c.text(500, 60, "LIVES", 12)
+    for hx, net, col in ((340, "sc3", "#222222"), (390, "sc2", "#222222"),
+                         (460, "sc1", "#0099cc"), (510, "sc0", "#0099cc")):
+        h = c.add("IO", "Hex Digit Display", hx, 130, color=col)
+        c.connect(h, "Data", net)
+
+    kb_hint = {"bricks": "KEYBOARD (a / d)", "pong": "KEYBOARD (w / s)"}.get(ui_mode, "KEYBOARD (w / a / s / d)")
+    c.text(430, 210, kb_hint, 12)
+    kb = c.add("IO", "Keyboard", 360, 250)
+    c.wire_up(kb, {"Clock": "clk", "Read enable": "keyRE", "Clear": "zero1", "Available": "keyAvail",
+                   "Data": "keyData"})
+
+    c.text(430, 390, "COUNTERS & TELEMETRY", 12)
+    for idx, nm in enumerate(("PC", "INSTR", "CNT_CYC", "FLAGS")):
+        c.probe(nm, nm, xy=(350, 420 + 40 * idx))
+    for idx, (nm, lbl) in enumerate((("CNT_TMR", "CNT_TMR"), ("CNT_ECC", "CNT_ECC"), ("CNT_RB", "CNT_ROLLBACK"))):
+        c.probe(nm, lbl, xy=(470, 420 + 40 * idx))
+
+    c.text(440, 580, "TTY OUTPUT (FF03)", 12)
+    t = c.add("IO", "TTY", 320, 690, rows=6, cols=32)
     c.wire_up(t, {"Clock": "clk", "Write enable": "ttyWE", "Data": "ttyChar", "Clear": "zero1"})
 
-    # --- Right side (x = 590..1244, y = 56..764): SEAMLESS 4x4 128x128 RGB VIDEO WALL
-    # scale=5 -> active matrix = 32*5 = 160x160 px, bezel = 7 px (bounds=[-30,-174,174,174]).
-    # dx=160 -> exact 0-px horizontal seam between active pixel matrices across cols 0..3.
-    # dy=170 -> outer bezels kiss flush (-4 px overlap); row r bottom pins at y_r sit 7 px below
-    #           row r active pixels (y_r-7) and 3 px above row r+1 active pixels (y_r+3) -> 0 pin-over-pixel overlap.
-    # Direct zero-stub tunnels emitted before each tile so no wires route between tiles.
-    c.text(920, 40, "128 x 128 SEAMLESS DISPLAY WALL (4x4 RGB VIDEO, SCALE=5)", 12)
-    wx0, wy0, dx, dy = 620, 230, 160, 170
+    # --- Right side (x = 580..1234, y = 46..724): ZERO-GAP SEAMLESS 4x4 128x128 RGB VIDEO WALL
+    # scale=5 -> active matrix = 32*5 = 160x160 px (bezel = 7 px, bounds=[-30,-174,174,174]).
+    # dx=160, dy=160 -> exact 0-px seam horizontally AND vertically across all 4x4 tiles!
+    # All 96 direct zero-stub tunnels are emitted in XML BEFORE all 16 RGB Video tiles so
+    # Logisim's LinkedHashSet painter draws the opaque 160x160 tile matrices cleanly over
+    # internal row seams (no visible pins/tunnels crossing active pixels!).
+    c.text(910, 30, "128 x 128 SEAMLESS DISPLAY WALL (4x4 RGB VIDEO, SCALE=5)", 12)
+    wx0, wy0, dx, dy = 610, 220, 160, 160
+    tile_comps = []
     for r in range(4):
         for col_i in range(4):
             ti = r * 4 + col_i
             tx, ty = wx0 + col_i * dx, wy0 + r * dy
             v = c.add("IO", "RGB Video", tx, ty, width=32, height=32, scale=5,
                       color="888 RGB (24 bit)", cursor="No Cursor")
-            for port, net in ((0, "vR"), (1, "clk"), (2, f"w{ti:x}"), (3, "vX"), (4, "vY"), (5, "vD")):
-                c.connect(v, port, net, stub=0, side="S", labelfont="SansSerif plain 6", before_comp=True)
+            tile_comps.append((v, ti))
+    first_tile = tile_comps[0][0]
+    for v, ti in tile_comps:
+        for port, net in ((0, "vR"), (1, "clk"), (2, f"w{ti:x}"), (3, "vX"), (4, "vY"), (5, "vD")):
+            i = v.port(port)
+            px, py, w = v.end(i)
+            c.nets[net] = w
+            from circ import Comp
+            tun = Comp(c, "Wiring", "Tunnel", px, py,
+                       {"facing": "north", "width": w, "label": net, "labelfont": "SansSerif plain 6"})
+            c.comps.insert(c.comps.index(first_tile), tun)
     return P
 
 

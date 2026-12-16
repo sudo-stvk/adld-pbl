@@ -59,7 +59,7 @@ Directives: `.equ NAME value`, `.org addr`, `.word v, ...`. Character literals: 
 | 0xFF03 | TTY (write) | bits 6..0 are printed as an ASCII character (used by the self-test & status) |
 | 0xFF04 | `VID_X` (write) | 7-bit X coordinate (`0..127`) for the 4×4 tiled 128×128 RGB Video display wall |
 | 0xFF05 | `VID_Y` (write) | 7-bit Y coordinate (`0..127`) for the 4×4 tiled 128×128 RGB Video display wall |
-| 0xFF06 | `VID_PLOT` (write) | writes 6-bit RRGGBB colour (`bits 5..0`) to pixel `(VID_X, VID_Y)` via 4-to-16 tile decoder |
+| 0xFF06 | `VID_PLOT` (write) | writes 6-bit RRGGBB colour (`bits 5..0`) to pixel `(VID_X, VID_Y)` and auto-increments `VID_X` (`+1 mod 128`) |
 | 0xFF07 | `VID_RST` (write) | 1-cycle clear strobe: clears all 16,384 pixels across all 16 RGB Video tiles |
 | 0xFF08 | `LFSR` (read) | 16-bit Galois LFSR (`taps 16, 14, 13, 11`, poly `0xB400`, reset seed `0xACE1`) |
 | 0xFF09 | `TIMER_PERIOD` (write) | programmable frame timer period (`0` = disabled; `N > 0` fires IRQ every `N` cycles) |

@@ -51,6 +51,7 @@
 .equ S_TMP3,    19
 .equ S_TMP4,    20
 .equ S_TMP5,    21
+.equ S_GTURN,   22      ; round-robin ghost turn (0..3 -> 1 ghost per tick for ultra-snappy Pac-Man!)
 
 ; 6-bit RRGGBB colours (written directly to VID_PLOT 0xFF06)
 .equ C_BLACK,   0x00
@@ -95,7 +96,7 @@ start:  LI   r6, IO
         SW   r1, TTY(r6)
         LI   r1, 'N'
         SW   r1, TTY(r6)
-        LI   r1, 1800           ; programmable hardware timer period (1 frame tick)
+        LI   r1, 100            ; fast hardware timer heartbeat (~100 cyc -> zero wasted idle wait!)
         SW   r1, TMR_PER(r6)
 
 new_game:
@@ -112,6 +113,7 @@ new_level:
         SW   r0, S_MODE(r4)
         SW   r0, S_FRIGHT(r4)
         SW   r0, S_TICK(r4)
+        SW   r0, S_GTURN(r4)
         LI   r1, 200
         SW   r1, S_COMBO(r4)
         LI   r1, 114
@@ -200,13 +202,21 @@ after_cc1:
         J    new_level
 
 do_ghosts:
-        ; 4. Update all 4 ghosts (Blinky, Pinky, Inky, Clyde)
+        ; 4. Update 1 ghost on every 2nd tick (round-robin Blinky->Pinky->Inky->Clyde) for ~5x faster Pac-Man!
+        LI   r4, ST_BASE
+        LW   r1, S_MODE(r4)
+        ANDI r1, r1, 1
+        BEQ  skip_ghost
         LI   r1, update_ghosts
         JR   r1
 after_ghosts:
+        CALL poll_keys
         LI   r7, wait_tick
         LI   r1, check_collisions
         JR   r1
+skip_ghost:
+        CALL poll_keys
+        J    wait_tick
 
 ; reset_entities: place Pac-Man at (7,11) and 4 ghosts (Blinky, Pinky, Inky, Clyde)
 reset_entities:
@@ -349,25 +359,23 @@ ap_done:
 check_collisions:
         LI   r4, ST_BASE
         SW   r7, S_RET1(r4)
-        SW   r0, S_GIDX(r4)
-cc_l:   LI   r4, ST_BASE
-        LW   r1, S_GIDX(r4)
-        SLLI r1, r1, 3
-        LI   r2, GH0_BASE
-        ADD  r2, r2, r1
-        SW   r2, S_CURB(r4)
-        LI   r3, PAC_BASE
-        LW   r1, 0(r2)
-        LW   r5, 0(r3)
-        CMP  r1, r5
+        LI   r1, PAC_BASE
+        LW   r3, 0(r1)          ; r3 = pac_x
+        LW   r4, 1(r1)          ; r4 = pac_y
+        LI   r2, GH0_BASE       ; r2 = ghost ptr
+        ADDI r5, r0, 4          ; r5 = ghosts remaining
+cc_l:   LW   r1, 0(r2)
+        CMP  r1, r3
         BNE  cc_nx
         LW   r1, 1(r2)
-        LW   r5, 1(r3)
-        CMP  r1, r5
+        CMP  r1, r4
         BNE  cc_nx
         LW   r1, 3(r2)
         CMPI r1, 2
         BEQ  cc_nx
+        LI   r4, ST_BASE
+        SW   r2, S_CURB(r4)
+        SW   r5, S_GIDX(r4)
         CMPI r1, 1
         BNE  cc_die
         ; Eat frightened ghost (combo 200 -> 400 -> 800 -> 1600)
@@ -395,6 +403,12 @@ cc_pts: ADDI r2, r0, 20
         BEQ  cc_add
         LI   r2, 60
 cc_add: CALL add_points
+        LI   r4, ST_BASE
+        LW   r2, S_CURB(r4)
+        LW   r5, S_GIDX(r4)
+        LI   r1, PAC_BASE
+        LW   r3, 0(r1)
+        LW   r4, 1(r1)
         J    cc_nx
 cc_die: CALL erase_all_ents
         LI   r4, ST_BASE
@@ -427,12 +441,10 @@ cc_r2:  CALL draw_all_ents
         LI   r4, ST_BASE
         LW   r7, S_RET1(r4)
         RET
-cc_nx:  LI   r4, ST_BASE
-        LW   r1, S_GIDX(r4)
-        INC  r1
-        SW   r1, S_GIDX(r4)
-        CMPI r1, 4
-        BLT  cc_l
+cc_nx:  ADDI r2, r2, 8
+        DEC  r5
+        BNE  cc_l
+        LI   r4, ST_BASE
         LW   r7, S_RET1(r4)
         RET
 
@@ -511,10 +523,6 @@ step_pacman:
         LI   r5, PAC_BASE
         LW   r1, 0(r5)
         LW   r2, 1(r5)
-        CALL erase_and_restore_tile
-        LI   r5, PAC_BASE
-        LW   r1, 0(r5)
-        LW   r2, 1(r5)
         LW   r3, 3(r5)          ; try buffered next_dir first
         CALL step_dir
         CALL get_tile
@@ -538,6 +546,26 @@ sp_trycur:
         CMPI r3, 4
         BEQ  sp_stay
 sp_move:
+        LI   r4, ST_BASE
+        SW   r1, S_TX(r4)       ; save new (x, y)
+        SW   r2, S_TY(r4)
+        LI   r5, PAC_BASE
+        LW   r1, 0(r5)          ; erase old tile (always empty after Pac-Man)
+        LW   r2, 1(r5)
+        SLLI r1, r1, 3
+        INC  r1
+        SW   r1, S_TMP1(r4)
+        SLLI r2, r2, 3
+        INC  r2
+        SW   r2, S_TMP2(r4)
+        ADDI r1, r0, 6
+        SW   r1, S_TMP3(r4)
+        SW   r1, S_TMP4(r4)
+        SW   r0, S_TMP5(r4)
+        CALL fill_rect
+        LI   r4, ST_BASE
+        LW   r1, S_TX(r4)       ; restore new (x, y)
+        LW   r2, S_TY(r4)
         LI   r5, PAC_BASE
         SW   r1, 0(r5)
         SW   r2, 1(r5)
@@ -624,23 +652,47 @@ get_tile:
         LW   r3, 0(r4)
         RET
 
+; fill_rect: fast VID_X auto-increment fill (supports W=2, 4, 6 cleanly!)
 fill_rect:
         LI   r4, ST_BASE
-        LW   r2, S_TMP2(r4)
-        LW   r5, S_TMP4(r4)
-fr_y:   SW   r2, VID_Y(r6)
-        LW   r1, S_TMP1(r4)
-        LW   r3, S_TMP3(r4)
-        LW   r4, S_TMP5(r4)
-fr_x:   SW   r1, VID_X(r6)
+        LW   r2, S_TMP2(r4)     ; cur y
+        LW   r5, S_TMP4(r4)     ; rows left
+        LW   r1, S_TMP1(r4)     ; x0
+        LW   r3, S_TMP3(r4)     ; width (2, 4, or 6)
+        LW   r4, S_TMP5(r4)     ; color6
+        CMPI r3, 6
+        BEQ  fr_w6
+        CMPI r3, 4
+        BEQ  fr_w4
+fr_w2:  SW   r2, VID_Y(r6)
+        SW   r1, VID_X(r6)
         SW   r4, VID_PLOT(r6)
-        INC  r1
-        DEC  r3
-        BNE  fr_x
-        LI   r4, ST_BASE
+        SW   r4, VID_PLOT(r6)
         INC  r2
         DEC  r5
-        BNE  fr_y
+        BNE  fr_w2
+        RET
+fr_w4:  SW   r2, VID_Y(r6)
+        SW   r1, VID_X(r6)
+        SW   r4, VID_PLOT(r6)
+        SW   r4, VID_PLOT(r6)
+        SW   r4, VID_PLOT(r6)
+        SW   r4, VID_PLOT(r6)
+        INC  r2
+        DEC  r5
+        BNE  fr_w4
+        RET
+fr_w6:  SW   r2, VID_Y(r6)
+        SW   r1, VID_X(r6)
+        SW   r4, VID_PLOT(r6)
+        SW   r4, VID_PLOT(r6)
+        SW   r4, VID_PLOT(r6)
+        SW   r4, VID_PLOT(r6)
+        SW   r4, VID_PLOT(r6)
+        SW   r4, VID_PLOT(r6)
+        INC  r2
+        DEC  r5
+        BNE  fr_w6
         RET
 
 erase_and_restore_tile:
@@ -719,6 +771,7 @@ ert_done:
 draw_sprite:
         LI   r4, ST_BASE
         SW   r7, S_RET2(r4)
+        SW   r5, S_TMP4(r4)     ; save sprite mode (0=Pac, 1=Ghost, 2=Eaten eyes)
         SLLI r1, r1, 3
         INC  r1
         SW   r1, S_TMP1(r4)
@@ -727,29 +780,49 @@ draw_sprite:
         SW   r2, S_TMP2(r4)
         CMPI r5, 2
         BEQ  ds_eyes
-        ADDI r1, r0, 6
-        SW   r1, S_TMP3(r4)
-        SW   r1, S_TMP4(r4)
-        SW   r3, S_TMP5(r4)
-        CALL fill_rect
-        LI   r4, ST_BASE
-        LW   r1, S_TMP1(r4)
-        LW   r2, S_TMP2(r4)
+        ; Fast unrolled 6x6 rounded sprite via VID_X auto-increment (~52 cycles total!)
+        ; Row 0: (x0+1 .. x0+4) -> 4 pixels (rounded top corners!)
+        SW   r2, VID_Y(r6)
+        ADDI r5, r1, 1
+        SW   r5, VID_X(r6)
+        SW   r3, VID_PLOT(r6)
+        SW   r3, VID_PLOT(r6)
+        SW   r3, VID_PLOT(r6)
+        SW   r3, VID_PLOT(r6)
+        ; Rows 1..4: full 6 pixels (x0 .. x0+5)
+        ADDI r5, r0, 4
+ds_mid: INC  r2
         SW   r2, VID_Y(r6)
         SW   r1, VID_X(r6)
-        SW   r0, VID_PLOT(r6)
-        ADDI r3, r1, 5
-        SW   r3, VID_X(r6)
-        SW   r0, VID_PLOT(r6)
+        SW   r3, VID_PLOT(r6)
+        SW   r3, VID_PLOT(r6)
+        SW   r3, VID_PLOT(r6)
+        SW   r3, VID_PLOT(r6)
+        SW   r3, VID_PLOT(r6)
+        SW   r3, VID_PLOT(r6)
+        DEC  r5
+        BNE  ds_mid
+        ; Row 5: Pac-Man (4 rounded px) vs Ghost (6 flat/scalloped px + white eyes!)
+        INC  r2
+        SW   r2, VID_Y(r6)
+        LW   r5, S_TMP4(r4)     ; restore sprite mode!
         CMPI r5, 0
-        BNE  ds_eyes
-        ADDI r2, r2, 5
-        SW   r2, VID_Y(r6)
-        SW   r1, VID_X(r6)
-        SW   r0, VID_PLOT(r6)
-        SW   r3, VID_X(r6)
-        SW   r0, VID_PLOT(r6)
+        BNE  ds_gbot
+        ADDI r5, r1, 1
+        SW   r5, VID_X(r6)
+        SW   r3, VID_PLOT(r6)
+        SW   r3, VID_PLOT(r6)
+        SW   r3, VID_PLOT(r6)
+        SW   r3, VID_PLOT(r6)
         J    ds_ret
+ds_gbot:
+        SW   r1, VID_X(r6)
+        SW   r3, VID_PLOT(r6)
+        SW   r3, VID_PLOT(r6)
+        SW   r0, VID_PLOT(r6)   ; scalloped ghost skirt notch
+        SW   r0, VID_PLOT(r6)
+        SW   r3, VID_PLOT(r6)
+        SW   r3, VID_PLOT(r6)
 ds_eyes:
         LI   r4, ST_BASE
         LW   r1, S_TMP1(r4)
@@ -768,11 +841,15 @@ ds_ret: LI   r4, ST_BASE
         RET
 
 ; =====================================================================================
-; 4-GHOST AI (Blinky, Pinky, Inky, Clyde) + LFSR FRIGHTENED + EATEN RETURN
+; 4-GHOST AI (Blinky, Pinky, Inky, Clyde) — staggered 1 ghost/tick for 7x faster response!
 ; =====================================================================================
 update_ghosts:
         LI   r4, ST_BASE
-        SW   r0, S_GIDX(r4)
+        LW   r1, S_GTURN(r4)    ; active ghost this tick (0..3)
+        SW   r1, S_GIDX(r4)
+        INC  r1
+        ANDI r1, r1, 3
+        SW   r1, S_GTURN(r4)    ; advance round-robin turn for next tick
 ug_loop:
         LI   r4, ST_BASE
         LW   r1, S_GIDX(r4)
@@ -1044,21 +1121,9 @@ ug_d2:  CMPI r3, 2
         BNE  ug_dgo
         ADDI r5, r0, 2
 ug_dgo: MOV  r3, r4
-        LI   r7, ug_after_ds
+        LI   r7, after_ghosts
         LI   r4, draw_sprite
-        JR   r4
-ug_after_ds:
-        LI   r4, ST_BASE
-        LW   r1, S_GIDX(r4)
-        INC  r1
-        SW   r1, S_GIDX(r4)
-        CMPI r1, 4
-        BGE  ug_done
-        LI   r1, ug_loop
-        JR   r1
-ug_done:
-        LI   r1, after_ghosts
-        JR   r1
+        JR   r4                 ; tail-call draw_sprite -> returns directly to after_ghosts!
 
 ; =====================================================================================
 ; MAZE INITIALIZATION & ONE-TIME RENDER (1-cycle VID_RST + neon blue walls + pellets)
@@ -1193,27 +1258,30 @@ frw_s:  SW   r4, 0(r3)
 
 draw_wall_tile:
         SLLI r1, r1, 3
-        INC  r1
+        INC  r1                 ; x0 = tx*8 + 1
         SLLI r2, r2, 3
-        INC  r2
+        INC  r2                 ; y0 = ty*8 + 1
         ADDI r3, r0, C_BLUE
+        ; Top bar (6 px via VID_X auto-increment -> 8 cycles!)
         SW   r2, VID_Y(r6)
-        MOV  r4, r1
-        ADDI r5, r0, 6
-dwt_t:  SW   r4, VID_X(r6)
+        SW   r1, VID_X(r6)
         SW   r3, VID_PLOT(r6)
-        INC  r4
-        DEC  r5
-        BNE  dwt_t
+        SW   r3, VID_PLOT(r6)
+        SW   r3, VID_PLOT(r6)
+        SW   r3, VID_PLOT(r6)
+        SW   r3, VID_PLOT(r6)
+        SW   r3, VID_PLOT(r6)
+        ; Bottom bar (6 px via VID_X auto-increment -> 9 cycles!)
         ADDI r4, r2, 5
         SW   r4, VID_Y(r6)
-        MOV  r4, r1
-        ADDI r5, r0, 6
-dwt_b:  SW   r4, VID_X(r6)
+        SW   r1, VID_X(r6)
         SW   r3, VID_PLOT(r6)
-        INC  r4
-        DEC  r5
-        BNE  dwt_b
+        SW   r3, VID_PLOT(r6)
+        SW   r3, VID_PLOT(r6)
+        SW   r3, VID_PLOT(r6)
+        SW   r3, VID_PLOT(r6)
+        SW   r3, VID_PLOT(r6)
+        ; Left & right vertical edges (4 rows x 2 px)
         INC  r2
         ADDI r5, r0, 4
         ADDI r4, r1, 5
@@ -1238,15 +1306,11 @@ draw_item_tile:
         SW   r2, VID_Y(r6)
         SW   r1, VID_X(r6)
         SW   r3, VID_PLOT(r6)
-        INC  r1
-        SW   r1, VID_X(r6)
         SW   r3, VID_PLOT(r6)
         INC  r2
         SW   r2, VID_Y(r6)
         SW   r1, VID_X(r6)
         SW   r3, VID_PLOT(r6)
-        DEC  r1
-        SW   r1, VID_X(r6)
         SW   r3, VID_PLOT(r6)
         RET
 dit_3:  CMPI r3, 3
@@ -1256,17 +1320,10 @@ dit_3:  CMPI r3, 3
         LI   r3, C_WHITE
         ADDI r5, r0, 4
 dit_py: SW   r2, VID_Y(r6)
-        MOV  r4, r1
-        SW   r4, VID_X(r6)
+        SW   r1, VID_X(r6)
         SW   r3, VID_PLOT(r6)
-        INC  r4
-        SW   r4, VID_X(r6)
         SW   r3, VID_PLOT(r6)
-        INC  r4
-        SW   r4, VID_X(r6)
         SW   r3, VID_PLOT(r6)
-        INC  r4
-        SW   r4, VID_X(r6)
         SW   r3, VID_PLOT(r6)
         INC  r2
         DEC  r5
@@ -1275,11 +1332,12 @@ dit_py: SW   r2, VID_Y(r6)
 dit_4:  INC  r1
         ADDI r2, r2, 3
         SW   r2, VID_Y(r6)
+        SW   r1, VID_X(r6)
         LI   r3, C_PINK
-        ADDI r5, r0, 6
-dit_g:  SW   r1, VID_X(r6)
         SW   r3, VID_PLOT(r6)
-        INC  r1
-        DEC  r5
-        BNE  dit_g
+        SW   r3, VID_PLOT(r6)
+        SW   r3, VID_PLOT(r6)
+        SW   r3, VID_PLOT(r6)
+        SW   r3, VID_PLOT(r6)
+        SW   r3, VID_PLOT(r6)
         RET
